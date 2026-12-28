@@ -1,6 +1,6 @@
 {
   "name": "@kezh/llm-gateway",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Plugin-based local LLM gateway: OpenAI Chat / OpenAI Responses / Anthropic Messages with pluggable protocol adapters and providers",
   "type": "module",
   "bin": {
