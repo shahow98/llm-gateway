@@ -66,7 +66,9 @@ export function createApp(registry: Registry): Hono {
 
     // 请求日志（model 字段）
     const model = (body as any)?.model ?? "(unknown)";
-    console.log(`[${new Date().toISOString()}] ${method} ${path} model=${model}`);
+    const thinking = (body as any)?.thinking;
+    const thinkingTag = thinking ? ` thinking=${thinking.type}${thinking.budget_tokens ? `(${thinking.budget_tokens})` : ""}` : "";
+    console.log(`[${new Date().toISOString()}] ${method} ${path} model=${model}${thinkingTag}`);
 
     const headers: Record<string, string> = {};
     c.req.raw.headers.forEach((v, k) => (headers[k] = v));

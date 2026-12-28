@@ -72,6 +72,16 @@ function parseRequest(body: any): IRRequest {
   else if (body.tool_choice?.type === "none") toolChoice = "none";
   else if (body.tool_choice?.type === "tool") toolChoice = { type: "tool", name: body.tool_choice.name };
 
+  // thinking：支持 enabled（固定 budget）与 adaptive（自适应，effort 在 output_config.effort）
+  const thinkingType = body.thinking?.type;
+  let thinking: IRRequest["thinking"];
+  if (thinkingType === "enabled" || thinkingType === "adaptive") {
+    // effort 优先取 output_config.effort（low/medium/high/max）；
+    // budget_tokens 是 token 数，不是 effort 级别，不直接当 effort 传。
+    const effort = body.output_config?.effort;
+    thinking = { enabled: true, ...(effort ? { effort } : {}) };
+  }
+
   return {
     irVersion: "1.0",
     model: body.model,
@@ -84,7 +94,7 @@ function parseRequest(body: any): IRRequest {
     topP: body.top_p,
     stop: body.stop_sequences,
     stream: Boolean(body.stream),
-    thinking: body.thinking?.type === "enabled" ? { enabled: true, effort: body.thinking.budget_tokens ? String(body.thinking.budget_tokens) : undefined } : undefined,
+    thinking,
   };
 }
 

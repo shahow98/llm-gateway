@@ -118,6 +118,33 @@ describe("anthropic-messages adapter", () => {
     expect(ir.toolChoice).toEqual({ type: "tool", name: "f" });
   });
 
+  it("parses adaptive thinking with output_config.effort", () => {
+    const ir = anthropicMessagesAdapter.parseRequest(
+      {
+        model: "claude-x",
+        max_tokens: 200,
+        messages: [{ role: "user", content: "hi" }],
+        thinking: { type: "adaptive", display: "omitted" },
+        output_config: { effort: "high" },
+      },
+      ctx,
+    );
+    expect(ir.thinking).toEqual({ enabled: true, effort: "high" });
+  });
+
+  it("parses enabled thinking without treating budget_tokens as effort", () => {
+    const ir = anthropicMessagesAdapter.parseRequest(
+      {
+        model: "claude-x",
+        max_tokens: 200,
+        messages: [{ role: "user", content: "hi" }],
+        thinking: { type: "enabled", budget_tokens: 8000 },
+      },
+      ctx,
+    );
+    expect(ir.thinking).toEqual({ enabled: true });
+  });
+
   it("encodes response", () => {
     const resp: IRResponse = {
       id: "r1",
