@@ -41,12 +41,21 @@ export interface Provider {
 export class Registry {
   private adapters = new Map<string, ProtocolAdapter>();
   private providers = new Map<string, Provider>();
+  private aliases = new Map<string, string>();
 
   registerAdapter(a: ProtocolAdapter): void {
     this.adapters.set(a.id, a);
   }
   registerProvider(p: Provider): void {
     this.providers.set(p.id, p);
+  }
+  /** 注册模型别名（alias → 真实模型 id） */
+  setAliases(aliases: Record<string, string>): void {
+    this.aliases.clear();
+    for (const [k, v] of Object.entries(aliases)) this.aliases.set(k, v);
+  }
+  getAliases(): Record<string, string> {
+    return Object.fromEntries(this.aliases);
   }
 
   getAdapter(id: string): ProtocolAdapter | undefined {
@@ -71,6 +80,10 @@ export class Registry {
 
   /** 解析模型归属：支持 "provider/model" 前缀，否则遍历已启用 provider 查找 */
   async resolveProvider(model: string): Promise<{ provider: Provider; modelId: string } | null> {
+    // 别名解析（alias → 真实模型 id）
+    const aliased = this.aliases.get(model);
+    if (aliased) model = aliased;
+
     const slash = model.indexOf("/");
     if (slash > 0) {
       const pid = model.slice(0, slash);

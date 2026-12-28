@@ -26,6 +26,7 @@ const ENV_KEYS = [
   "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME",
   "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME",
   "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME",
+  "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
 ];
 
 function settingsFile(): string {
@@ -86,6 +87,8 @@ export const claudeCodeHarness: HarnessAdapter = {
 
     setAtPath(data, ["env", "ANTHROPIC_BASE_URL"], opts.baseUrl);
     setAtPath(data, ["env", "ANTHROPIC_AUTH_TOKEN"], "llm-gateway");
+    // 开启网关模型发现（/model 选择器才能列出 gateway 的模型）
+    setAtPath(data, ["env", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"], "1");
     setAtPath(data, ["env", "ANTHROPIC_MODEL"], pick(0));
     setAtPath(data, ["env", "ANTHROPIC_DEFAULT_OPUS_MODEL"], pick(0));
     setAtPath(data, ["env", "ANTHROPIC_DEFAULT_SONNET_MODEL"], pick(1));

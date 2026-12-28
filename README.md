@@ -186,3 +186,22 @@ $ llm-gateway plugins enable
 ```
 
 `●` 表示已启用，`○` 表示未启用。支持逗号分隔多选（如 `1,3`）。
+
+### Claude Code 模型发现
+
+Claude Code 的网关模型发现（`/model` 选择器列出 gateway 模型）需要：
+
+1. `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`（`harness enable claude-code` 自动写入）
+2. **模型 id 必须包含 `claude`**（大小写不敏感）——Claude Code 会过滤掉不含 `claude` 的模型
+
+因此 `harness enable claude-code` 会自动为每个模型生成 `claude-*` 别名并写入 `config.json` 的 `aliases`：
+
+```json
+{
+  "aliases": {
+    "claude-srdcloud-GLM-5.3-TokenPlan": "srdcloud/GLM-5.3-TokenPlan"
+  }
+}
+```
+
+gateway 收到别名请求时自动解析回真实模型 id。`/v1/models` 同时返回原始 id 和别名。

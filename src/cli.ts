@@ -30,6 +30,7 @@ import {
 import { Registry, loadPluginsFromDirs } from "./core/registry.ts";
 import { registerBuiltinAdapters } from "./core/builtin.ts";
 import { collectAllModels } from "./core/models.ts";
+import type { ModelInfo } from "./core/ir.ts";
 import { createApp } from "./server.ts";
 import { runInit } from "./init.ts";
 import { getHarness, isSupportedHarness, listHarnesses } from "./harnesses/index.ts";
@@ -60,6 +61,7 @@ function parseArgs(argv: string[]): { cmd: string; flags: Record<string, string 
 async function buildRegistry() {
   const cfg = loadConfig();
   const registry = new Registry();
+  registry.setAliases(cfg.aliases);
   registerBuiltinAdapters(registry, cfg.adapters.enabled);
   const { loaded, errors } = await loadPluginsFromDirs(
     registry,
@@ -147,21 +149,51 @@ async function pickPlugins(
   }
 }
 
+/**
+ * 为 Claude Code 生成 claude-* 别名。
+ * Claude Code 的网关模型发现只保留 id 含 "claude"（大小写不敏感）的模型。
+ */
+function ensureClaudeAliases(cfg: ProxyConfig, models: ModelInfo[]): ModelInfo[] {
+  const out: ModelInfo[] = [];
+  for (const m of models) {
+    if (/claude/i.test(m.id)) {
+      out.push(m);
+      continue;
+    }
+    // 生成别名：claude-<provider>-<model>，去掉非法字符
+    const alias = "claude-" + m.id.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+    cfg.aliases[alias] = m.id;
+    out.push({ ...m, id: alias });
+  }
+  return out;
+}
+
 /** 刷新所有已开启 harness 的模型列表（provider 模型变动时调用） */
 async function syncHarnesses(cfg: ProxyConfig, registry: Registry): Promise<void> {
   const baseUrl = `http://${cfg.host}:${cfg.port}`;
   const models = await collectAllModels(registry);
+  let aliasesChanged = false;
   for (const h of listHarnesses()) {
     const hc = cfg.harnesses[h.id];
     if (!hc?.enabled) continue;
     if (!h.detect().installed) continue;
+    let harnessModels = models;
+    if (h.id === "claude-code") {
+      const before = JSON.stringify(cfg.aliases);
+      harnessModels = ensureClaudeAliases(cfg, models);
+      if (JSON.stringify(cfg.aliases) !== before) aliasesChanged = true;
+    }
     h.apply({
       baseUrl,
       protocol: hc.protocol ?? h.protocols[0],
-      models,
+      models: harnessModels,
       profile: hc.profile,
     });
-    console.log(t("harness.synced", { name: h.displayName, count: models.length }));
+    console.log(t("harness.synced", { name: h.displayName, count: harnessModels.length }));
+  }
+  if (aliasesChanged) {
+    saveConfig(cfg);
+    registry.setAliases(cfg.aliases);
   }
 }
 
@@ -227,7 +259,11 @@ async function main() {
         process.exit(1);
       }
       const profile = typeof flags.profile === "string" ? flags.profile : undefined;
-      const models = await collectAllModels(registry);
+      let models = await collectAllModels(registry);
+      if (id === "claude-code") {
+        models = ensureClaudeAliases(cfg, models);
+        registry.setAliases(cfg.aliases);
+      }
       h.apply({ baseUrl: `http://${cfg.host}:${cfg.port}`, protocol, models, profile });
       cfg.harnesses[id] = { enabled: true, protocol, ...(profile ? { profile } : {}) };
       saveConfig(cfg);

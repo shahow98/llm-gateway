@@ -144,7 +144,18 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
         }
       }
 
-      h.apply({ baseUrl, protocol, models, profile });
+      // Claude Code 需要 claude-* 别名（其网关模型发现只保留 id 含 claude 的模型）
+      let harnessModels = models;
+      if (h.id === "claude-code") {
+        harnessModels = models.map((m) => {
+          if (/claude/i.test(m.id)) return m;
+          const alias = "claude-" + m.id.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+          cfg.aliases[alias] = m.id;
+          return { ...m, id: alias };
+        });
+      }
+
+      h.apply({ baseUrl, protocol, models: harnessModels, profile });
       cfg.harnesses[h.id] = { enabled: true, protocol, ...(profile ? { profile } : {}) };
       console.log(
         t("init.proxied", {

@@ -44,6 +44,8 @@ export interface ProxyConfig {
   };
   /** harness 代理开关（key = harness id） */
   harnesses: Record<string, HarnessConfig>;
+  /** 模型别名：alias id → 真实模型 id（如 claude-glm-5-3 → srdcloud/GLM-5.3-TokenPlan） */
+  aliases: Record<string, string>;
 }
 
 export const DEFAULT_CONFIG: ProxyConfig = {
@@ -60,6 +62,7 @@ export const DEFAULT_CONFIG: ProxyConfig = {
     dirs: [],
   },
   harnesses: {},
+  aliases: {},
 };
 
 export function getDataDir(): string {
@@ -140,6 +143,12 @@ export function loadConfig(): ProxyConfig {
         : [getProvidersDir()],
     },
     harnesses,
+    aliases:
+      raw.aliases && typeof raw.aliases === "object"
+        ? Object.fromEntries(
+            Object.entries<any>(raw.aliases).filter(([, v]) => typeof v === "string"),
+          )
+        : {},
   };
 }
 

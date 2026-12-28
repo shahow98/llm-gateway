@@ -28,17 +28,23 @@ export function createApp(registry: Registry): Hono {
 
   app.get("/v1/models", async (c) => {
     const all: ModelInfo[] = await collectAllModels(registry);
+    const data = all.map((m) => ({
+      id: m.id,
+      object: "model",
+      created: 0,
+      owned_by: m.id.split("/")[0],
+      display_name: m.displayName ?? m.id,
+      context_window: m.contextWindow,
+      max_tokens: m.maxTokens,
+      capabilities: m.capabilities,
+    }));
     return c.json({
       object: "list",
-      data: all.map((m) => ({
-        id: m.id,
-        object: "model",
-        created: 0,
-        owned_by: m.id.split("/")[0],
-        context_window: m.contextWindow,
-        max_tokens: m.maxTokens,
-        capabilities: m.capabilities,
-      })),
+      data,
+      // Anthropic list 格式字段（Claude Code 网关模型发现需要）
+      first_id: data[0]?.id ?? null,
+      last_id: data[data.length - 1]?.id ?? null,
+      has_more: false,
     });
   });
 
@@ -57,6 +63,10 @@ export function createApp(registry: Registry): Hono {
     } catch {
       return c.json({ error: { message: "Invalid JSON body", type: "invalid_request_error" } }, 400);
     }
+
+    // 请求日志（model 字段）
+    const model = (body as any)?.model ?? "(unknown)";
+    console.log(`[${new Date().toISOString()}] ${method} ${path} model=${model}`);
 
     const headers: Record<string, string> = {};
     c.req.raw.headers.forEach((v, k) => (headers[k] = v));
