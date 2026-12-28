@@ -1,0 +1,218 @@
+/**
+ * dsh (DeepSeek Harness) 适配器
+ *
+ * 配置文件：~/.dsh/profiles/<profile>/cordis.patch.yml
+ * 写入：
+ *   - id: llm-pi-ai 的 config.providers["llm-gateway"] = { api, baseURL, apiKeyEnv, models }
+ *   - id: agent-default-model 的 config.provider / config.model
+ *
+ * 多 profile 支持：desktop / web / headless / stock-research ...
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import YAML from "yaml";
+import type { ModelInfo } from "../core/ir.ts";
+import type { BackupEntry, HarnessAdapter, HarnessApplyOptions, HarnessDetectResult } from "./types.ts";
+import { clearBackups, deleteAtPath, getAtPath, getBackups, setAtPath, setBackups } from "./state.ts";
+
+const PROVIDER_KEY = "llm-gateway";
+const DEFAULT_PROFILE = "desktop";
+
+/** gateway 协议 id → pi-ai api 名 */
+const PROTOCOL_MAP: Record<string, string> = {
+  "openai-chat": "openai-completions",
+  "openai-responses": "openai-responses",
+  "anthropic-messages": "anthropic-messages",
+};
+
+function profilesDir(): string {
+  return path.join(os.homedir(), ".dsh", "profiles");
+}
+
+function listProfiles(): string[] {
+  const dir = profilesDir();
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && d.name !== "node_modules")
+    .map((d) => d.name)
+    .filter((name) => fs.existsSync(path.join(dir, name, "cordis.patch.yml")));
+}
+
+function patchFile(profile: string): string {
+  return path.join(profilesDir(), profile, "cordis.patch.yml");
+}
+
+function readPatch(file: string): { doc: YAML.Document; raw: string } {
+  const raw = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "[]\n";
+  const doc = YAML.parseDocument(raw);
+  if (!doc.contents || !YAML.isSeq(doc.contents)) {
+    doc.contents = doc.createNode([]) as any;
+  }
+  return { doc, raw };
+}
+
+function findEntryIndex(doc: YAML.Document, id: string): number {
+  const seq = doc.contents as YAML.YAMLSeq;
+  return seq.items.findIndex((it: any) => YAML.isMap(it) && it.get("id") === id);
+}
+
+function toDshModel(m: ModelInfo): Record<string, unknown> {
+  const thinking = m.capabilities?.thinking;
+  const out: Record<string, unknown> = {
+    id: m.id,
+    name: m.displayName ?? m.id,
+    contextWindow: m.contextWindow ?? 128000,
+    maxTokens: m.maxTokens ?? 16384,
+    input: m.capabilities?.vision ? ["text", "image"] : ["text"],
+  };
+  if (thinking?.switchable || (thinking?.efforts?.length ?? 0) > 0) {
+    const efforts: Record<string, string> = {};
+    for (const e of thinking?.efforts ?? []) efforts[e] = e;
+    if (Object.keys(efforts).length > 0) out.reasoningEfforts = efforts;
+  }
+  return out;
+}
+
+export const dshHarness: HarnessAdapter = {
+  id: "dsh",
+  displayName: "dsh (DeepSeek Harness)",
+  protocols: ["openai-chat", "openai-responses", "anthropic-messages"],
+
+  detect(): HarnessDetectResult {
+    const dir = path.join(os.homedir(), ".dsh");
+    const installed = fs.existsSync(dir);
+    const profiles = listProfiles();
+    return {
+      installed,
+      configPath: profiles.length > 0 ? patchFile(profiles[0]) : undefined,
+      note: profiles.length > 0 ? `profiles: ${profiles.join(", ")}` : undefined,
+    };
+  },
+
+  isProxied(): boolean {
+    try {
+      for (const profile of listProfiles()) {
+        const { doc } = readPatch(patchFile(profile));
+        const idx = findEntryIndex(doc, "llm-pi-ai");
+        if (idx < 0) continue;
+        const providers = doc.getIn([idx, "config", "providers"]) as any;
+        const plain = providers && typeof providers.toJSON === "function" ? providers.toJSON() : providers;
+        if (plain && typeof plain === "object" && PROVIDER_KEY in plain) return true;
+      }
+    } catch {
+      /* ignore */
+    }
+    return false;
+  },
+
+  apply(opts: HarnessApplyOptions): void {
+    const profile = opts.profile || DEFAULT_PROFILE;
+    const file = patchFile(profile);
+    const { doc } = readPatch(file);
+    const api = PROTOCOL_MAP[opts.protocol] ?? "openai-completions";
+    const baseURL = api === "anthropic-messages" ? opts.baseUrl : `${opts.baseUrl}/v1`;
+
+    // 备份原值（仅首次）
+    const existing = getBackups("dsh");
+    if (existing.length === 0) {
+      const entries: BackupEntry[] = [];
+      const llmIdx = findEntryIndex(doc, "llm-pi-ai");
+      const llmProviders = llmIdx >= 0 ? doc.getIn([llmIdx, "config", "providers"]) : undefined;
+      const { value: provVal, existed: provExisted } = getAtPath(
+        { providers: llmProviders },
+        ["providers", PROVIDER_KEY],
+      );
+      entries.push({
+        file,
+        path: ["llm-pi-ai", "config", "providers", PROVIDER_KEY],
+        original: provVal,
+        existed: provExisted,
+      });
+      const defIdx = findEntryIndex(doc, "agent-default-model");
+      const defProvider = defIdx >= 0 ? doc.getIn([defIdx, "config", "provider"]) : undefined;
+      const defModel = defIdx >= 0 ? doc.getIn([defIdx, "config", "model"]) : undefined;
+      entries.push({
+        file,
+        path: ["agent-default-model", "config", "provider"],
+        original: defProvider,
+        existed: defProvider !== undefined,
+      });
+      entries.push({
+        file,
+        path: ["agent-default-model", "config", "model"],
+        original: defModel,
+        existed: defModel !== undefined,
+      });
+      setBackups("dsh", entries);
+    }
+
+    // 写入 llm-pi-ai 的 providers
+    let llmIdx = findEntryIndex(doc, "llm-pi-ai");
+    if (llmIdx < 0) {
+      (doc.contents as YAML.YAMLSeq).add(
+        doc.createNode({ id: "llm-pi-ai", name: "@deepseek-ai/dsh-llm-pi-ai", config: { providers: {} } }),
+      );
+      llmIdx = findEntryIndex(doc, "llm-pi-ai");
+    }
+    const profileNode = {
+      displayName: "llm-gateway",
+      api,
+      baseURL,
+      models: opts.models.map(toDshModel),
+    };
+    doc.setIn([llmIdx, "config", "providers", PROVIDER_KEY], doc.createNode(profileNode));
+
+    // 写入默认模型
+    let defIdx = findEntryIndex(doc, "agent-default-model");
+    if (defIdx < 0) {
+      (doc.contents as YAML.YAMLSeq).add(
+        doc.createNode({ id: "agent-default-model", name: "@deepseek-ai/dsh-agent-default-model", config: {} }),
+      );
+      defIdx = findEntryIndex(doc, "agent-default-model");
+    }
+    const firstModel = opts.models[0]?.id ?? "";
+    doc.setIn([defIdx, "config", "provider"], PROVIDER_KEY);
+    doc.setIn([defIdx, "config", "model"], firstModel);
+
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, doc.toString(), "utf8");
+  },
+
+  restore(): void {
+    const backups = getBackups("dsh");
+    if (backups.length === 0) return;
+    // 按文件分组还原
+    const byFile = new Map<string, BackupEntry[]>();
+    for (const b of backups) {
+      const arr = byFile.get(b.file) ?? [];
+      arr.push(b);
+      byFile.set(b.file, arr);
+    }
+    for (const [file, entries] of byFile) {
+      const { doc } = readPatch(file);
+      for (const b of entries) {
+        const [entryId, ...rest] = b.path as string[];
+        const idx = findEntryIndex(doc, entryId);
+        if (idx < 0) continue;
+        if (b.existed) {
+          doc.setIn([idx, ...rest], doc.createNode(b.original));
+        } else {
+          // 删除字段（YAMLMap 需用 delete 方法）
+          const parentPath = [idx, ...rest.slice(0, -1)];
+          const parent = doc.getIn(parentPath) as any;
+          const lastKey = rest[rest.length - 1];
+          if (parent && typeof parent.delete === "function") {
+            parent.delete(lastKey);
+          } else if (parent && typeof parent === "object") {
+            delete parent[lastKey];
+          }
+        }
+      }
+      fs.writeFileSync(file, doc.toString(), "utf8");
+    }
+    clearBackups("dsh");
+  },
+};

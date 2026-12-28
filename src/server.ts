@@ -11,6 +11,7 @@
 
 import { Hono } from "hono";
 import { collectResponse, runPipeline } from "./core/pipeline.ts";
+import { collectAllModels } from "./core/models.ts";
 import type { Registry } from "./core/registry.ts";
 import type { ModelInfo } from "./core/ir.ts";
 
@@ -26,15 +27,7 @@ export function createApp(registry: Registry): Hono {
   );
 
   app.get("/v1/models", async (c) => {
-    const all: ModelInfo[] = [];
-    for (const p of registry.listProviders()) {
-      try {
-        const models = await p.listModels();
-        for (const m of models) all.push({ ...m, id: `${p.id}/${m.id}` });
-      } catch {
-        /* 单个 provider 失败不影响整体 */
-      }
-    }
+    const all: ModelInfo[] = await collectAllModels(registry);
     return c.json({
       object: "list",
       data: all.map((m) => ({

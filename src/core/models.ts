@@ -1,0 +1,19 @@
+/**
+ * 聚合所有已启用 provider 的模型列表（id 带 provider/ 前缀）
+ */
+
+import type { ModelInfo } from "./ir.ts";
+import type { Registry } from "./registry.ts";
+
+export async function collectAllModels(registry: Registry): Promise<ModelInfo[]> {
+  const all: ModelInfo[] = [];
+  for (const p of registry.listProviders()) {
+    try {
+      const models = await p.listModels();
+      for (const m of models) all.push({ ...m, id: `${p.id}/${m.id}` });
+    } catch {
+      /* 单个 provider 失败不影响整体 */
+    }
+  }
+  return all;
+}

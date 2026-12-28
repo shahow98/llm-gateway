@@ -100,3 +100,39 @@ export default {
 | GET | `/health` | 健康检查 |
 
 模型名支持 `provider/model` 前缀（如 `echo/echo-1`），否则遍历已启用 provider 查找。
+
+## Harness 代理
+
+llm-gateway 可以自动把 harness 的模型配置指向自己，关闭时精确还原。
+
+支持的 harness：`pi`、`dsh`、`claude-code`（其他请提 issue）。
+
+```bash
+llm-gateway init                          # 交互式向导：端口 + 选择 harness + 协议
+llm-gateway harness list                  # 查看状态
+llm-gateway harness enable pi             # 开启代理（默认协议）
+llm-gateway harness enable pi --protocol openai-responses
+llm-gateway harness enable dsh --profile desktop
+llm-gateway harness disable pi            # 关闭代理并还原原配置
+llm-gateway harness sync                  # 重新拉模型并刷新所有已开启的 harness
+```
+
+### 协议说明
+
+| Harness | 可选协议 | 写入位置 |
+|---|---|---|
+| pi | `openai-chat` / `openai-responses` / `anthropic-messages` | `~/.pi/agent/models.json` |
+| dsh | `openai-chat` / `openai-responses` / `anthropic-messages` | `~/.dsh/profiles/<profile>/cordis.patch.yml` |
+| claude-code | `anthropic-messages`（固定） | `~/.claude/settings.json` |
+
+- gateway 侧按 URL path 自动匹配协议，无需配置
+- harness 侧需选定协议（决定它发到哪个 path）
+- 模型名带 `provider/` 前缀（如 `srdcloud/GLM-5.3-TokenPlan`），gateway 据此路由到对应 provider
+
+### 还原机制
+
+开启代理时把被改字段的原值记录到 `~/.llm-gateway/harness-state.json`，`disable` 时精确还原（原本不存在的字段会被删除）。
+
+### 首次启动 / 升级引导
+
+`config.json` 不存在或 `configVersion` 低于当前版本时，`serve` 会自动进入 `init` 向导。可用 `--no-init` 跳过。

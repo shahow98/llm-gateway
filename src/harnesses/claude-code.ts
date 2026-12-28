@@ -1,0 +1,116 @@
+/**
+ * Claude Code harness 适配器
+ *
+ * 配置文件：~/.claude/settings.json（env 字段）
+ * 写入：
+ *   ANTHROPIC_BASE_URL   = http://127.0.0.1:3456   （CC 自己拼 /v1/messages）
+ *   ANTHROPIC_AUTH_TOKEN = llm-gateway
+ *   ANTHROPIC_MODEL / ANTHROPIC_DEFAULT_OPUS_MODEL / SONNET / HAIKU
+ *
+ * Claude Code 只支持 Anthropic Messages 协议，无协议选择。
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { BackupEntry, HarnessAdapter, HarnessApplyOptions, HarnessDetectResult } from "./types.ts";
+import { clearBackups, deleteAtPath, getAtPath, getBackups, setAtPath, setBackups } from "./state.ts";
+
+const ENV_KEYS = [
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME",
+];
+
+function settingsFile(): string {
+  return path.join(os.homedir(), ".claude", "settings.json");
+}
+
+function readJson(file: string): any {
+  if (!fs.existsSync(file)) return {};
+  const text = fs.readFileSync(file, "utf8");
+  if (!text.trim()) return {};
+  return JSON.parse(text);
+}
+
+function writeJson(file: string, data: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n", "utf8");
+}
+
+export const claudeCodeHarness: HarnessAdapter = {
+  id: "claude-code",
+  displayName: "Claude Code",
+  protocols: ["anthropic-messages"],
+
+  detect(): HarnessDetectResult {
+    const dir = path.join(os.homedir(), ".claude");
+    const installed = fs.existsSync(dir);
+    return { installed, configPath: settingsFile() };
+  },
+
+  isProxied(): boolean {
+    try {
+      const data = readJson(settingsFile());
+      return data?.env?.ANTHROPIC_BASE_URL?.includes("127.0.0.1") ||
+        data?.env?.ANTHROPIC_BASE_URL?.includes("localhost") ||
+        data?.env?.ANTHROPIC_AUTH_TOKEN === "llm-gateway";
+    } catch {
+      return false;
+    }
+  },
+
+  apply(opts: HarnessApplyOptions): void {
+    const file = settingsFile();
+    const data = readJson(file);
+
+    // 备份原值（仅首次）
+    const existing = getBackups("claude-code");
+    if (existing.length === 0) {
+      const entries: BackupEntry[] = ENV_KEYS.map((key) => {
+        const { value, existed } = getAtPath(data, ["env", key]);
+        return { file, path: ["env", key], original: value, existed };
+      });
+      setBackups("claude-code", entries);
+    }
+
+    // 选模型：优先第一个模型作为默认，其余按 opus/sonnet/haiku 分配
+    const ids = opts.models.map((m) => m.id);
+    const pick = (i: number) => ids[i] ?? ids[0] ?? "";
+
+    setAtPath(data, ["env", "ANTHROPIC_BASE_URL"], opts.baseUrl);
+    setAtPath(data, ["env", "ANTHROPIC_AUTH_TOKEN"], "llm-gateway");
+    setAtPath(data, ["env", "ANTHROPIC_MODEL"], pick(0));
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_OPUS_MODEL"], pick(0));
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_SONNET_MODEL"], pick(1));
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], pick(2));
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"], pick(0));
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME"], pick(1));
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"], pick(2));
+    writeJson(file, data);
+  },
+
+  restore(): void {
+    const file = settingsFile();
+    const backups = getBackups("claude-code");
+    if (backups.length === 0) return;
+    let data: any = {};
+    try {
+      data = readJson(file);
+    } catch {
+      data = {};
+    }
+    for (const b of backups) {
+      if (b.existed) setAtPath(data, b.path, b.original);
+      else deleteAtPath(data, b.path);
+    }
+    writeJson(file, data);
+    clearBackups("claude-code");
+  },
+};
