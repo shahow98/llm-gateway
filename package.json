@@ -1,0 +1,23 @@
+{
+  "name": "llm-gateway",
+  "version": "0.1.0",
+  "description": "Plugin-based local LLM gateway: OpenAI Chat / OpenAI Responses / Anthropic Messages with pluggable protocol adapters and providers",
+  "type": "module",
+  "bin": {
+    "llm-gateway": "./src/cli.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts serve",
+    "dev": "node --watch src/cli.ts serve",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.2.0",
+    "hono": "^4.6.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}
