@@ -85,9 +85,26 @@ export const claudeCodeHarness: HarnessAdapter = {
     }
     if (missing.length > 0) setBackups("claude-code", [...existing, ...missing]);
 
-    // 选模型：优先第一个模型作为默认，其余按 opus/sonnet/haiku 分配
+    // 选模型：用户自定义映射优先（config.harnesses["claude-code"].models），
+    // 未配置的槽位按模型列表顺序自动分配。
+    // 若自定义的模型 id 已不存在（provider 模型变更），回退到自动分配并提示。
     const ids = opts.models.map((m) => m.id);
-    const pick = (i: number) => ids[i] ?? ids[0] ?? "";
+    const auto = (i: number) => ids[i] ?? ids[0] ?? "";
+    const overrides = opts.modelOverrides ?? {};
+    const resolve = (slot: string, i: number): string => {
+      const custom = overrides[slot];
+      if (custom) {
+        if (ids.includes(custom)) return custom;
+        console.warn(
+          `[claude-code] configured model "${custom}" for ${slot} not found in current model list; falling back to auto (${auto(i)})`,
+        );
+      }
+      return auto(i);
+    };
+    const defaultModel = resolve("default", 0);
+    const opusModel = resolve("opus", 0);
+    const sonnetModel = resolve("sonnet", 1);
+    const haikuModel = resolve("haiku", 2);
 
     setAtPath(data, ["env", "ANTHROPIC_BASE_URL"], opts.baseUrl);
     setAtPath(data, ["env", "ANTHROPIC_AUTH_TOKEN"], "llm-gateway");
@@ -95,7 +112,8 @@ export const claudeCodeHarness: HarnessAdapter = {
     setAtPath(data, ["env", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"], "1");
     // 上下文窗口：Claude Code 不认识 gateway 的模型 id，默认按 200k 估算。
     // 用默认模型的真实 contextWindow 覆盖（来自 provider 元数据）。
-    const defaultCtx = opts.models[0]?.contextWindow;
+    const defaultInfo = opts.models.find((m) => m.id === defaultModel) ?? opts.models[0];
+    const defaultCtx = defaultInfo?.contextWindow;
     if (defaultCtx && defaultCtx > 0) {
       setAtPath(data, ["env", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"], String(defaultCtx));
     }
@@ -107,13 +125,13 @@ export const claudeCodeHarness: HarnessAdapter = {
         deleteAtPath(data, ["env", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"]);
       }
     }
-    setAtPath(data, ["env", "ANTHROPIC_MODEL"], pick(0));
-    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_OPUS_MODEL"], pick(0));
-    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_SONNET_MODEL"], pick(1));
-    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], pick(2));
-    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"], pick(0));
-    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME"], pick(1));
-    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"], pick(2));
+    setAtPath(data, ["env", "ANTHROPIC_MODEL"], defaultModel);
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_OPUS_MODEL"], opusModel);
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_SONNET_MODEL"], sonnetModel);
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL"], haikuModel);
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"], opusModel);
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME"], sonnetModel);
+    setAtPath(data, ["env", "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"], haikuModel);
     writeJson(file, data);
   },
 

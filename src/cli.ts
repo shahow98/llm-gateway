@@ -200,6 +200,7 @@ async function syncHarnesses(cfg: ProxyConfig, registry: Registry): Promise<void
       protocol: hc.protocol ?? h.protocols[0],
       models: harnessModels,
       profile: hc.profile,
+      modelOverrides: hc.models,
     });
     console.log(t("harness.synced", { name: h.displayName, count: harnessModels.length }));
   }
@@ -276,8 +277,19 @@ async function main() {
         models = ensureClaudeAliases(cfg, models);
         registry.setAliases(cfg.aliases);
       }
-      h.apply({ baseUrl: `http://${cfg.host}:${cfg.port}`, protocol, models, profile });
-      cfg.harnesses[id] = { enabled: true, protocol, ...(profile ? { profile } : {}) };
+      h.apply({
+        baseUrl: `http://${cfg.host}:${cfg.port}`,
+        protocol,
+        models,
+        profile,
+        modelOverrides: cfg.harnesses[id]?.models,
+      });
+      cfg.harnesses[id] = {
+        enabled: true,
+        protocol,
+        ...(profile ? { profile } : {}),
+        ...(cfg.harnesses[id]?.models ? { models: cfg.harnesses[id].models } : {}),
+      };
       saveConfig(cfg);
       console.log(
         t("harness.enabled", {
@@ -329,7 +341,16 @@ async function main() {
       else if (key === "adapters.enabled") cfg.adapters.enabled = value.split(",").filter(Boolean);
       else if (key === "providers.dirs") cfg.providers.dirs = value.split(",").filter(Boolean);
       else if (key === "adapters.dirs") cfg.adapters.dirs = value.split(",").filter(Boolean);
-      else {
+      else if (key.startsWith("harnesses.") && key.includes(".models.")) {
+        // harnesses.<id>.models.<slot> = <model id>
+        const [, hid, , slot] = key.split(".");
+        if (!hid || !slot) {
+          console.error(t("config.unknownKey", { key }));
+          process.exit(1);
+        }
+        const hc = (cfg.harnesses[hid] ??= { enabled: false });
+        hc.models = { ...(hc.models ?? {}), [slot]: value };
+      } else {
         console.error(t("config.unknownKey", { key }));
         process.exit(1);
       }

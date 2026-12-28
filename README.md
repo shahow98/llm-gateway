@@ -233,3 +233,39 @@ CLAUDE_CODE_MAX_CONTEXT_TOKENS=<默认模型的 contextWindow>
 例如 GLM-5.3 是 256000。这样自动压缩按真实窗口触发。
 
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 是手动覆盖压缩阈值，**一般不需要设置**（留空即 `auto`，按模型自动选）。若已设置且低于 100k（Claude Code 硬性下限），harness 会移除它避免启动警告。
+
+### Claude Code 模型槽位映射
+
+Claude Code 有 4 个模型槽位（`ANTHROPIC_MODEL` / `ANTHROPIC_DEFAULT_OPUS_MODEL` / `SONNET` / `HAIKU`）。默认按模型列表顺序自动分配：
+
+| 槽位 | 自动分配 |
+|---|---|
+| `default`（`ANTHROPIC_MODEL`） | 第 1 个模型 |
+| `opus` | 第 1 个模型 |
+| `sonnet` | 第 2 个模型 |
+| `haiku` | 第 3 个模型 |
+
+可用 `config.json` 的 `harnesses.claude-code.models` 自定义：
+
+```bash
+llm-gateway config set harnesses.claude-code.models.haiku claude-srdcloud-GLM-5.3-TokenPlan
+llm-gateway config set harnesses.claude-code.models.sonnet claude-srdcloud-DeepSeek-V4.1-Flash-1214-TokenPlan
+llm-gateway harness sync   # 应用
+```
+
+```json
+{
+  "harnesses": {
+    "claude-code": {
+      "enabled": true,
+      "models": {
+        "haiku": "claude-srdcloud-GLM-5.3-TokenPlan"
+      }
+    }
+  }
+}
+```
+
+- 未配置的槽位仍按顺序自动分配
+- 若自定义的模型 id 已不存在（provider 模型变更），回退到自动分配并打印警告
+- `harness sync` / `serve` 启动时重新应用

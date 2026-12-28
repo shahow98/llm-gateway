@@ -116,6 +116,34 @@ describe("claude-code harness", () => {
     expect(after.env.OTHER).toBe("1");
   });
 
+  it("honors modelOverrides and falls back when model missing", async () => {
+    const { claudeCodeHarness } = await import("../src/harnesses/claude-code.ts");
+    const dir = path.join(tmpHome, ".claude");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "settings.json");
+    fs.writeFileSync(file, JSON.stringify({ env: {} }, null, 2));
+
+    claudeCodeHarness.apply({
+      baseUrl: "http://127.0.0.1:3456",
+      protocol: "anthropic-messages",
+      models,
+      modelOverrides: { haiku: "srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan" },
+    });
+    let data = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(data.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan");
+
+    // 不存在的模型 → 回退自动分配
+    claudeCodeHarness.apply({
+      baseUrl: "http://127.0.0.1:3456",
+      protocol: "anthropic-messages",
+      models,
+      modelOverrides: { haiku: "srdcloud/gone" },
+    });
+    data = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(data.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("srdcloud/GLM-5.3-TokenPlan");
+    claudeCodeHarness.restore();
+  });
+
   it("removes invalid AUTO_COMPACT_WINDOW below 100k", async () => {
     const { claudeCodeHarness } = await import("../src/harnesses/claude-code.ts");
     const dir = path.join(tmpHome, ".claude");

@@ -24,6 +24,12 @@ export interface HarnessConfig {
   protocol?: string;
   /** dsh 的 profile 名（desktop/web/headless...） */
   profile?: string;
+  /**
+   * 模型映射（可选，用户自定义）。
+   * claude-code: { default, opus, sonnet, haiku } → 写入 ANTHROPIC_MODEL / ANTHROPIC_DEFAULT_*_MODEL
+   * 未配置的槽位按模型列表顺序自动分配。
+   */
+  models?: Record<string, string>;
 }
 
 export interface ProxyConfig {
@@ -118,6 +124,13 @@ export function loadConfig(): ProxyConfig {
         enabled: Boolean(v.enabled),
         ...(typeof v.protocol === "string" ? { protocol: v.protocol } : {}),
         ...(typeof v.profile === "string" ? { profile: v.profile } : {}),
+        ...(v.models && typeof v.models === "object"
+          ? {
+              models: Object.fromEntries(
+                Object.entries<any>(v.models).filter(([, x]) => typeof x === "string"),
+              ),
+            }
+          : {}),
       };
     }
   }

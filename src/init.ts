@@ -155,8 +155,13 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
         });
       }
 
-      h.apply({ baseUrl, protocol, models: harnessModels, profile });
-      cfg.harnesses[h.id] = { enabled: true, protocol, ...(profile ? { profile } : {}) };
+      h.apply({ baseUrl, protocol, models: harnessModels, profile, modelOverrides: cfg.harnesses[h.id]?.models });
+      cfg.harnesses[h.id] = {
+        enabled: true,
+        protocol,
+        ...(profile ? { profile } : {}),
+        ...(cfg.harnesses[h.id]?.models ? { models: cfg.harnesses[h.id].models } : {}),
+      };
       console.log(
         t("init.proxied", {
           name: h.displayName,
