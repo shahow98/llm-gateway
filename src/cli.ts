@@ -167,15 +167,22 @@ async function pickPlugins(
  */
 function ensureClaudeAliases(cfg: ProxyConfig, models: ModelInfo[]): ModelInfo[] {
   const out: ModelInfo[] = [];
+  const seen = new Set<string>();
   for (const m of models) {
     if (/claude/i.test(m.id)) {
-      out.push(m);
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
       continue;
     }
     // 生成别名：claude-<provider>-<model>，去掉非法字符
     const alias = "claude-" + m.id.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
     cfg.aliases[alias] = m.id;
-    out.push({ ...m, id: alias });
+    if (!seen.has(alias)) {
+      seen.add(alias);
+      out.push({ ...m, id: alias });
+    }
   }
   return out;
 }
@@ -207,6 +214,77 @@ async function syncHarnesses(cfg: ProxyConfig, registry: Registry): Promise<void
   if (aliasesChanged) {
     saveConfig(cfg);
     registry.setAliases(cfg.aliases);
+  }
+}
+
+/** 交互式选择 harness 的模型槽位（llm-gateway harness models [id]） */
+async function pickHarnessModels(cfg: ProxyConfig, registry: Registry, idArg?: string): Promise<void> {
+  const { createPrompter } = await import("./prompt.ts");
+  const rl = createPrompter();
+  try {
+    // 1. 确定 harness
+    let id = idArg;
+    if (!id) {
+      const enabled = listHarnesses().filter((h) => cfg.harnesses[h.id]?.enabled && h.modelSlots?.length);
+      if (enabled.length === 0) {
+        console.log(t("harness.modelsNoHarness"));
+        return;
+      }
+      if (enabled.length === 1) {
+        id = enabled[0].id;
+      } else {
+        for (let i = 0; i < enabled.length; i++) console.log(`  ${i + 1}. ${enabled[i].displayName}`);
+        const ans = (await rl.ask(`${t("harness.modelsPickHarness")} [1]: `)).trim() || "1";
+        const idx = Number(ans) - 1;
+        id = enabled[idx]?.id ?? enabled[0].id;
+      }
+    }
+    const h = getHarness(id);
+    if (!h) {
+      console.error(t("harness.unsupported", { id, supported: listHarnesses().map((x) => x.id).join(", ") }));
+      process.exit(1);
+    }
+    if (!h.modelSlots?.length) {
+      console.log(t("harness.modelsNotSupported", { name: h.displayName }));
+      return;
+    }
+
+    // 2. 拉模型列表（claude-code 需要 claude-* 别名）
+    let models = await collectAllModels(registry);
+    if (id === "claude-code") {
+      models = ensureClaudeAliases(cfg, models);
+      registry.setAliases(cfg.aliases);
+    }
+    const ids = models.map((m) => m.id);
+    const hc = cfg.harnesses[id] ?? { enabled: false };
+    const overrides = { ...(hc.models ?? {}) };
+
+    // 3. 逐槽位选择
+    console.log(`\n${t("harness.modelsTitle", { name: h.displayName })}`);
+    for (const slot of h.modelSlots) {
+      const current = overrides[slot] ?? "";
+      console.log(`\n${t("harness.modelsSlot", { slot, model: current || t("harness.modelsAuto") })}`);
+      for (let i = 0; i < ids.length; i++) {
+        const mark = ids[i] === current ? "●" : "○";
+        console.log(`  ${i + 1}. ${mark} ${ids[i]}`);
+      }
+      const ans = (await rl.ask(`${t("harness.modelsPick", { slot })}: `)).trim();
+      if (!ans) continue; // 回车保留当前
+      const n = Number(ans);
+      if (Number.isInteger(n) && n >= 1 && n <= ids.length) {
+        overrides[slot] = ids[n - 1];
+      } else if (ids.includes(ans)) {
+        overrides[slot] = ans; // 也允许直接输入模型 id
+      } else {
+        console.log(`  ⚠ invalid choice: ${ans}`);
+      }
+    }
+
+    cfg.harnesses[id] = { ...hc, models: overrides };
+    saveConfig(cfg);
+    console.log(`\n${t("harness.modelsSaved", { name: h.displayName })}`);
+  } finally {
+    rl.close();
   }
 }
 
@@ -322,6 +400,11 @@ async function main() {
 
     if (sub === "sync") {
       await syncHarnesses(cfg, registry);
+      return;
+    }
+
+    if (sub === "models") {
+      await pickHarnessModels(cfg, registry, rest[1]);
       return;
     }
 

@@ -47,7 +47,15 @@ const MESSAGES: Record<Lang, Record<string, string>> = {
     "harness.synced": "✓ Refreshed {name} ({count} models)",
     "harness.usageEnable": "Usage: llm-gateway harness enable <pi|dsh|claude-code> [--protocol P] [--profile X]",
     "harness.usageDisable": "Usage: llm-gateway harness disable <pi|dsh|claude-code>",
-    "harness.usage": "Usage: llm-gateway harness <list|enable|disable|sync>",
+    "harness.usage": "Usage: llm-gateway harness <list|enable|disable|sync|models>",
+    "harness.modelsTitle": "Model slots for {name}:",
+    "harness.modelsSlot": "  {slot}: {model}",
+    "harness.modelsPick": "Select model for {slot} (number, Enter to keep)",
+    "harness.modelsSaved": "✓ Saved model mapping for {name}. Run `llm-gateway harness sync` to apply.",
+    "harness.modelsNoHarness": "No harness enabled. Enable one first: llm-gateway harness enable <id>",
+    "harness.modelsPickHarness": "Select harness",
+    "harness.modelsNotSupported": "{name} has no configurable model slots",
+    "harness.modelsAuto": "(auto)",
 
     "config.updated": "Updated {key} = {value}",
     "config.unknownKey": "Unknown config key: {key}",
@@ -105,6 +113,7 @@ Usage:
   llm-gateway harness enable <id> [--protocol P] [--profile X]
   llm-gateway harness disable <id>                     Disable proxy and restore config
   llm-gateway harness sync                             Refresh models for enabled harnesses
+  llm-gateway harness models [id]                      Pick model slots interactively
   llm-gateway config [get|set k v]                     View/modify config
   llm-gateway plugins [list|enable [id]|disable [id]]  List/enable/disable plugins (interactive if no id)
   llm-gateway models                                   List models
@@ -153,7 +162,15 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
     "harness.synced": "✓ 已刷新 {name}（{count} 个模型）",
     "harness.usageEnable": "用法: llm-gateway harness enable <pi|dsh|claude-code> [--protocol P] [--profile X]",
     "harness.usageDisable": "用法: llm-gateway harness disable <pi|dsh|claude-code>",
-    "harness.usage": "用法: llm-gateway harness <list|enable|disable|sync>",
+    "harness.usage": "用法: llm-gateway harness <list|enable|disable|sync|models>",
+    "harness.modelsTitle": "{name} 模型槽位：",
+    "harness.modelsSlot": "  {slot}: {model}",
+    "harness.modelsPick": "为 {slot} 选择模型（编号，回车保留当前）",
+    "harness.modelsSaved": "✓ 已保存 {name} 的模型映射。运行 `llm-gateway harness sync` 生效。",
+    "harness.modelsNoHarness": "没有已启用的 harness。先启用：llm-gateway harness enable <id>",
+    "harness.modelsPickHarness": "选择 harness",
+    "harness.modelsNotSupported": "{name} 没有可配置的模型槽位",
+    "harness.modelsAuto": "（自动）",
 
     "config.updated": "已更新 {key} = {value}",
     "config.unknownKey": "未知配置项: {key}",
@@ -211,6 +228,7 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
   llm-gateway harness enable <id> [--protocol P] [--profile X]
   llm-gateway harness disable <id>                     关闭代理并还原配置
   llm-gateway harness sync                             刷新已开启 harness 的模型
+  llm-gateway harness models [id]                      交互式选择模型槽位
   llm-gateway config [get|set k v]                     查看/修改配置
   llm-gateway plugins [list|enable [id]|disable [id]]  列出/启用/禁用插件（无 id 时交互选择）
   llm-gateway models                                   列出模型

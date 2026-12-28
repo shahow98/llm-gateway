@@ -51,6 +51,7 @@ export const claudeCodeHarness: HarnessAdapter = {
   id: "claude-code",
   displayName: "Claude Code",
   protocols: ["anthropic-messages"],
+  modelSlots: ["default", "opus", "sonnet", "haiku"],
 
   detect(): HarnessDetectResult {
     const dir = path.join(os.homedir(), ".claude");

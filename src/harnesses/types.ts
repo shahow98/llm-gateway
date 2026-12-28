@@ -35,6 +35,8 @@ export interface HarnessAdapter {
   displayName: string;
   /** 该 harness 支持的协议列表（第一个为默认） */
   protocols: string[];
+  /** 可配置的模型槽位名（如 claude-code 的 default/opus/sonnet/haiku） */
+  modelSlots?: string[];
   detect(): HarnessDetectResult;
   /** 是否已处于代理状态 */
   isProxied(): boolean;

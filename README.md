@@ -245,13 +245,14 @@ Claude Code 有 4 个模型槽位（`ANTHROPIC_MODEL` / `ANTHROPIC_DEFAULT_OPUS_
 | `sonnet` | 第 2 个模型 |
 | `haiku` | 第 3 个模型 |
 
-可用 `config.json` 的 `harnesses.claude-code.models` 自定义：
+可用 `config.json` 的 `harnesses.claude-code.models` 自定义，推荐用交互式命令：
 
 ```bash
-llm-gateway config set harnesses.claude-code.models.haiku claude-srdcloud-GLM-5.3-TokenPlan
-llm-gateway config set harnesses.claude-code.models.sonnet claude-srdcloud-DeepSeek-V4.1-Flash-1214-TokenPlan
-llm-gateway harness sync   # 应用
+llm-gateway harness models          # 交互式选择（编号，回车保留当前）
+llm-gateway harness sync           # 应用
 ```
+
+也可直接改 `config.json`：
 
 ```json
 {
@@ -264,6 +265,12 @@ llm-gateway harness sync   # 应用
     }
   }
 }
+```
+
+或命令行设置（需写完整路径）：
+
+```bash
+llm-gateway config set harnesses.claude-code.models.haiku claude-srdcloud-GLM-5.3-TokenPlan
 ```
 
 - 未配置的槽位仍按顺序自动分配
