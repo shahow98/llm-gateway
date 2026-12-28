@@ -136,3 +136,29 @@ llm-gateway harness sync                  # 重新拉模型并刷新所有已开
 ### 首次启动 / 升级引导
 
 `config.json` 不存在或 `configVersion` 低于当前版本时，`serve` 会自动进入 `init` 向导。可用 `--no-init` 跳过。
+
+## 插件目录与示例
+
+`init` 或首次 `serve` 会自动创建（即使为空）：
+
+```
+~/.llm-gateway/
+├── adapters/     # 自定义入站协议插件（*.mjs）
+└── providers/    # 自定义上游 provider 插件（*.mjs）
+```
+
+并复制示例插件（**默认不启用**）：
+
+- `providers/echo.mjs` — 最小 provider 示例
+- `adapters/simple.mjs` — 最小 adapter 示例
+
+启用方式：编辑 `config.json` 的 `providers.enabled` / `adapters.enabled` 加入对应 id。
+
+## 语言（i18n）
+
+CLI 默认英文。`init` 向导第一步可选 English / 中文，选择结果保存在 `config.json` 的 `language` 字段。
+
+```bash
+llm-gateway config set language zh   # 切换为中文
+llm-gateway config set language en   # 切换为英文
+```

@@ -30,6 +30,8 @@ export interface ProxyConfig {
   configVersion: number;
   host: string;
   port: number;
+  /** CLI 语言：en（默认）| zh */
+  language: "en" | "zh";
   /** 启用的协议 adapter 插件 id（内置 + 外部） */
   adapters: {
     enabled: string[];
@@ -48,6 +50,7 @@ export const DEFAULT_CONFIG: ProxyConfig = {
   configVersion: CONFIG_VERSION,
   host: "127.0.0.1",
   port: 3456,
+  language: "en",
   adapters: {
     enabled: ["openai-chat", "openai-responses", "anthropic-messages"],
     dirs: [],
@@ -119,6 +122,7 @@ export function loadConfig(): ProxyConfig {
     configVersion: Number(raw.configVersion) || 1,
     host: process.env.LLM_GATEWAY_HOST || raw.host || DEFAULT_CONFIG.host,
     port: Number(process.env.LLM_GATEWAY_PORT || raw.port || DEFAULT_CONFIG.port),
+    language: raw.language === "zh" ? "zh" : "en",
     adapters: {
       enabled: Array.isArray(raw.adapters?.enabled)
         ? raw.adapters.enabled
@@ -146,4 +150,36 @@ export function saveConfig(cfg: ProxyConfig): void {
 /** 是否需要运行 init 引导（首次启动或配置版本升级） */
 export function needsInit(cfg: ProxyConfig): boolean {
   return !fs.existsSync(getConfigFile()) || cfg.configVersion < CONFIG_VERSION;
+}
+
+/**
+ * 确保插件目录存在（即使为空），并复制示例插件（不启用）。
+ * 返回新建的目录和复制的示例文件列表。
+ */
+export function ensurePluginDirs(): { dirs: string[]; examples: string[] } {
+  const dirs: string[] = [];
+  const examples: string[] = [];
+  for (const dir of [getAdaptersDir(), getProvidersDir()]) {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      dirs.push(dir);
+    }
+  }
+  // 示例插件：从包内 examples/ 复制（若目标不存在）
+  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
+  const pairs: Array<[string, string]> = [
+    [path.join(pkgRoot, "examples", "providers", "echo.mjs"), path.join(getProvidersDir(), "echo.mjs")],
+    [path.join(pkgRoot, "examples", "adapters", "simple.mjs"), path.join(getAdaptersDir(), "simple.mjs")],
+  ];
+  for (const [src, dst] of pairs) {
+    try {
+      if (fs.existsSync(src) && !fs.existsSync(dst)) {
+        fs.copyFileSync(src, dst);
+        examples.push(dst);
+      }
+    } catch {
+      /* 复制失败不阻塞 */
+    }
+  }
+  return { dirs, examples };
 }

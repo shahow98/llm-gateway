@@ -2,18 +2,27 @@
  * 交互式初始化向导（llm-gateway init）
  *
  * 引导用户：
- *   1. 配置端口
- *   2. 选择要代理的 harness（pi / dsh / claude-code）
- *   3. 为每个 harness 选择协议（claude-code 固定 anthropic）
- *   4. 写入配置并应用代理
+ *   1. 选择语言（英文 / 中文）
+ *   2. 配置端口
+ *   3. 创建插件目录 + 复制示例插件（不启用）
+ *   4. 选择要代理的 harness（pi / dsh / claude-code）
+ *   5. 为每个 harness 选择协议（claude-code 固定 anthropic）
+ *   6. 写入配置并应用代理
  */
 
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { CONFIG_VERSION, loadConfig, saveConfig, type ProxyConfig } from "./config.ts";
+import {
+  CONFIG_VERSION,
+  ensurePluginDirs,
+  loadConfig,
+  saveConfig,
+  type ProxyConfig,
+} from "./config.ts";
 import { listHarnesses } from "./harnesses/index.ts";
 import { collectAllModels } from "./core/models.ts";
 import type { Registry } from "./core/registry.ts";
+import { setLang, t, type Lang } from "./i18n.ts";
 
 export interface InitOptions {
   /** 非交互模式：使用默认值 */
@@ -35,29 +44,55 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
   const rl = readline.createInterface({ input, output });
 
   try {
-    console.log("\n=== llm-gateway 初始化向导 ===\n");
+    // 1. 语言选择（先于一切输出）
+    console.log("\n=== llm-gateway setup / 初始化向导 ===\n");
+    console.log("Language / 语言:");
+    console.log("  1. English");
+    console.log("  2. 中文");
+    const langChoice = await ask(rl, "Select / 选择", cfg.language === "zh" ? "2" : "1");
+    const lang: Lang = langChoice === "2" || langChoice.toLowerCase() === "zh" ? "zh" : "en";
+    setLang(lang);
+    cfg.language = lang;
 
-    // 1. 端口
-    const portStr = await ask(rl, "监听端口", String(cfg.port));
+    console.log(`\n=== ${t("init.title")} ===\n`);
+
+    // 2. 端口
+    const portStr = await ask(rl, t("init.port"), String(cfg.port));
     const port = Number(portStr);
     if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-      throw new Error(`无效端口: ${portStr}`);
+      throw new Error(t("init.invalidPort", { port: portStr }));
     }
     cfg.port = port;
     const baseUrl = `http://${cfg.host}:${cfg.port}`;
 
-    // 2. 选择 harness
-    console.log("\n可代理的 harness：");
+    // 3. 创建插件目录 + 复制示例
+    const { dirs, examples } = ensurePluginDirs();
+    if (dirs.length > 0) {
+      console.log(`\n${t("init.dirsCreated")}`);
+      for (const d of dirs) console.log(`  ${d}`);
+    }
+    if (examples.length > 0) {
+      console.log(`\n${t("init.examplesCopied")}`);
+      for (const e of examples) console.log(`  ${e}`);
+      console.log(t("init.examplesHint"));
+    }
+
+    // 4. 选择 harness
+    console.log(`\n${t("init.harnesses")}`);
     const harnesses = listHarnesses();
     for (let i = 0; i < harnesses.length; i++) {
       const h = harnesses[i];
       const det = h.detect();
-      const status = det.installed ? (h.isProxied() ? "已代理" : "已安装") : "未安装";
+      const status = det.installed
+        ? h.isProxied()
+          ? t("init.harnessStatus.proxied")
+          : t("init.harnessStatus.installed")
+        : t("init.harnessStatus.notInstalled");
       console.log(`  ${i + 1}. ${h.displayName}  [${status}]${det.note ? ` (${det.note})` : ""}`);
     }
-    console.log("  0. 跳过（不代理任何 harness）");
+    console.log(`  0. ${t("init.skip")}`);
 
-    const choice = await ask(rl, "\n选择要代理的 harness（逗号分隔编号，如 1,3）", "0");
+    const choice = await ask(rl, `\n${t("init.pickHarnesses")}`, "0");
     const picked = new Set(
       choice
         .split(",")
@@ -65,14 +100,13 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
         .filter((n) => Number.isInteger(n) && n >= 1 && n <= harnesses.length),
     );
 
-    // 3. 逐个配置
+    // 5. 逐个配置
     const models = await collectAllModels(registry);
     for (let i = 0; i < harnesses.length; i++) {
       const h = harnesses[i];
       if (!picked.has(i + 1)) {
-        // 未选中：若之前已代理，询问是否还原
         if (cfg.harnesses[h.id]?.enabled) {
-          const keep = await askYesNo(rl, `保留 ${h.displayName} 的代理？`, false);
+          const keep = await askYesNo(rl, t("init.keepProxy", { name: h.displayName }), false);
           if (!keep) {
             h.restore();
             cfg.harnesses[h.id] = { enabled: false };
@@ -83,18 +117,18 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
 
       const det = h.detect();
       if (!det.installed) {
-        console.log(`\n⚠ ${h.displayName} 未检测到安装，跳过。`);
+        console.log(`\n${t("init.notInstalledSkip", { name: h.displayName })}`);
         continue;
       }
 
       // 协议选择
       let protocol = h.protocols[0];
       if (h.protocols.length > 1) {
-        console.log(`\n${h.displayName} 协议选择：`);
+        console.log(`\n${t("init.protocolTitle", { name: h.displayName })}`);
         for (let j = 0; j < h.protocols.length; j++) {
           console.log(`  ${j + 1}. ${h.protocols[j]}`);
         }
-        const p = await ask(rl, "选择协议", "1");
+        const p = await ask(rl, t("init.pickProtocol"), "1");
         const idx = Number(p) - 1;
         if (idx >= 0 && idx < h.protocols.length) protocol = h.protocols[idx];
       }
@@ -105,20 +139,26 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
         const note = det.note ?? "";
         const profiles = note.replace(/^profiles:\s*/, "").split(",").map((s) => s.trim()).filter(Boolean);
         if (profiles.length > 0) {
-          console.log(`\ndsh 可用 profile：${profiles.join(", ")}`);
-          profile = await ask(rl, "选择 profile", profiles[0]);
+          console.log(`\n${t("init.dshProfiles", { profiles: profiles.join(", ") })}`);
+          profile = await ask(rl, t("init.pickProfile"), profiles[0]);
         }
       }
 
       h.apply({ baseUrl, protocol, models, profile });
       cfg.harnesses[h.id] = { enabled: true, protocol, ...(profile ? { profile } : {}) };
-      console.log(`✓ ${h.displayName} 已代理（协议: ${protocol}${profile ? `, profile: ${profile}` : ""}）`);
+      console.log(
+        t("init.proxied", {
+          name: h.displayName,
+          protocol,
+          profile: profile ? t("init.profileSuffix", { profile }) : "",
+        }),
+      );
     }
 
     cfg.configVersion = CONFIG_VERSION;
     saveConfig(cfg);
-    console.log(`\n✓ 配置已保存到 ~/.llm-gateway/config.json`);
-    console.log(`  启动服务：llm-gateway serve\n`);
+    console.log(`\n${t("init.saved")}`);
+    console.log(t("init.startHint"));
     return cfg;
   } finally {
     rl.close();
