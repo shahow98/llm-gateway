@@ -73,10 +73,33 @@ const MESSAGES: Record<Lang, Record<string, string>> = {
     "serve.loadedPlugins": "loaded plugins: {list}",
     "serve.initPrompt": "First run or config version upgrade detected, starting setup wizard...",
 
+    "daemon.started": "✓ llm-gateway started in background (pid {pid}) on http://{host}:{port}",
+    "daemon.alreadyRunning": "llm-gateway is already running (pid {pid}) on http://{host}:{port}",
+    "daemon.startFailed": "✗ Failed to start: {error}",
+    "daemon.stopped": "✓ llm-gateway stopped (pid {pid})",
+    "daemon.notRunning": "llm-gateway is not running",
+    "daemon.stopFailed": "✗ Failed to stop: {error}",
+    "daemon.statusRunning": "● running",
+    "daemon.statusStopped": "○ stopped",
+    "daemon.statusPid": "  pid: {pid}",
+    "daemon.statusUrl": "  url: http://{host}:{port}",
+    "daemon.statusStartedAt": "  started: {time}",
+    "daemon.statusHealth": "  health: {status}",
+    "daemon.statusAdapters": "  adapters: {list}",
+    "daemon.statusProviders": "  providers: {list}",
+    "daemon.statusUnhealthy": "  health: not responding",
+    "daemon.statusLog": "  log: {path}",
+    "daemon.restarted": "✓ llm-gateway restarted (pid {pid}) on http://{host}:{port}",
+    "daemon.usage": "Usage: llm-gateway <start|stop|restart|status> [--port N] [--host H]",
+
     "help.usage": `llm-gateway — plugin-based local LLM gateway
 
 Usage:
-  llm-gateway serve [--port N] [--host H] [--no-init]  Start the server
+  llm-gateway serve [--port N] [--host H] [--no-init]  Start the server (foreground)
+  llm-gateway start [--port N] [--host H]              Start in background
+  llm-gateway stop                                     Stop background server
+  llm-gateway restart [--port N] [--host H]            Restart background server
+  llm-gateway status                                   Show background server status
   llm-gateway init                                     Interactive setup wizard
   llm-gateway harness list                             List harnesses and status
   llm-gateway harness enable <id> [--protocol P] [--profile X]
@@ -156,10 +179,33 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
     "serve.loadedPlugins": "已加载插件: {list}",
     "serve.initPrompt": "检测到首次启动或配置版本升级，进入初始化向导...",
 
+    "daemon.started": "✓ llm-gateway 已在后台启动 (pid {pid}) http://{host}:{port}",
+    "daemon.alreadyRunning": "llm-gateway 已在运行 (pid {pid}) http://{host}:{port}",
+    "daemon.startFailed": "✗ 启动失败: {error}",
+    "daemon.stopped": "✓ llm-gateway 已停止 (pid {pid})",
+    "daemon.notRunning": "llm-gateway 未运行",
+    "daemon.stopFailed": "✗ 停止失败: {error}",
+    "daemon.statusRunning": "● 运行中",
+    "daemon.statusStopped": "○ 已停止",
+    "daemon.statusPid": "  pid: {pid}",
+    "daemon.statusUrl": "  地址: http://{host}:{port}",
+    "daemon.statusStartedAt": "  启动时间: {time}",
+    "daemon.statusHealth": "  健康检查: {status}",
+    "daemon.statusAdapters": "  adapters: {list}",
+    "daemon.statusProviders": "  providers: {list}",
+    "daemon.statusUnhealthy": "  健康检查: 无响应",
+    "daemon.statusLog": "  日志: {path}",
+    "daemon.restarted": "✓ llm-gateway 已重启 (pid {pid}) http://{host}:{port}",
+    "daemon.usage": "用法: llm-gateway <start|stop|restart|status> [--port N] [--host H]",
+
     "help.usage": `llm-gateway — 插件化本地 LLM 网关
 
 用法:
-  llm-gateway serve [--port N] [--host H] [--no-init]  启动服务
+  llm-gateway serve [--port N] [--host H] [--no-init]  启动服务（前台）
+  llm-gateway start [--port N] [--host H]              后台启动服务
+  llm-gateway stop                                     停止后台服务
+  llm-gateway restart [--port N] [--host H]            重启后台服务
+  llm-gateway status                                   查看后台服务状态
   llm-gateway init                                     交互式初始化向导
   llm-gateway harness list                             列出 harness 及状态
   llm-gateway harness enable <id> [--protocol P] [--profile X]

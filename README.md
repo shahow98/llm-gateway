@@ -11,17 +11,33 @@
 
 ```bash
 npm install
-node src/cli.ts serve            # 默认 127.0.0.1:3456
+node src/cli.ts start            # 后台启动，默认 127.0.0.1:3456
+node src/cli.ts status           # 查看运行状态
+node src/cli.ts stop             # 停止
 ```
 
 ## CLI
 
 ```
-llm-gateway serve [--port N] [--host H]   启动服务
+llm-gateway serve [--port N] [--host H]   启动服务（前台）
+llm-gateway start [--port N] [--host H]   后台启动服务
+llm-gateway stop                          停止后台服务
+llm-gateway restart [--port N] [--host H] 重启后台服务
+llm-gateway status                        查看后台服务状态
 llm-gateway config [get|set k v]          查看/修改配置
 llm-gateway plugins                       列出已加载插件
 llm-gateway models                        列出模型
 ```
+
+### 后台运行
+
+`start` 以 detached 进程启动服务，日志写入 `~/.llm-gateway/gateway.log`，运行信息（pid/端口/启动时间）写入 `~/.llm-gateway/gateway.pid`。
+
+- `status` 显示 pid、地址、启动时间、健康检查结果（adapters/providers）
+- `stop` 先 SIGTERM，5 秒未退出则 SIGKILL
+- `restart` = stop + start
+- 前台 `serve` 也会写 pid 文件，同样可被 `status`/`stop` 管理
+- 重复 `start` 会检测到已在运行并提示，不会启动第二个实例
 
 ## 配置
 

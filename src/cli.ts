@@ -3,6 +3,10 @@
  * CLI 入口
  *
  *   llm-gateway serve              前台启动服务
+ *   llm-gateway start              后台启动服务
+ *   llm-gateway stop               停止后台服务
+ *   llm-gateway restart            重启后台服务
+ *   llm-gateway status             查看后台服务状态
  *   llm-gateway init               交互式初始化向导
  *   llm-gateway harness list       列出 harness 及代理状态
  *   llm-gateway harness enable <id> [--protocol P] [--profile X]
@@ -35,6 +39,14 @@ import { createApp } from "./server.ts";
 import { runInit } from "./init.ts";
 import { getHarness, isSupportedHarness, listHarnesses } from "./harnesses/index.ts";
 import { setLang, t } from "./i18n.ts";
+import {
+  getStatus,
+  getLogFile,
+  removePidFile,
+  startDaemon,
+  stopDaemon,
+  writePidInfo,
+} from "./daemon.ts";
 
 function parseArgs(argv: string[]): { cmd: string; flags: Record<string, string | boolean>; rest: string[] } {
   const cmd = argv[0] ?? "serve";
@@ -414,6 +426,65 @@ async function main() {
     return;
   }
 
+  if (cmd === "start" || cmd === "restart") {
+    const cfg = loadConfig();
+    const host = typeof flags.host === "string" ? flags.host : cfg.host;
+    const port = flags.port ? Number(flags.port) : cfg.port;
+    if (cmd === "restart") {
+      await stopDaemon();
+    }
+    // 首次启动 / 配置升级：先在前台跑完向导
+    if (needsInit(cfg)) {
+      const { registry } = await buildRegistry();
+      console.log(`\n${t("serve.initPrompt")}`);
+      await runInit(registry);
+    }
+    const res = await startDaemon({ host, port });
+    if (!res.ok) {
+      console.error(t("daemon.startFailed", { error: res.error ?? "unknown" }));
+      process.exit(1);
+    }
+    if (res.alreadyRunning) {
+      console.log(t("daemon.alreadyRunning", { pid: res.pid ?? 0, host, port }));
+    } else {
+      console.log(t(cmd === "restart" ? "daemon.restarted" : "daemon.started", { pid: res.pid ?? 0, host, port }));
+      console.log(t("daemon.statusLog", { path: getLogFile() }));
+    }
+    return;
+  }
+
+  if (cmd === "stop") {
+    const res = await stopDaemon();
+    if (!res.ok) {
+      console.error(t("daemon.stopFailed", { error: res.error ?? "unknown" }));
+      process.exit(1);
+    }
+    if (res.stopped) console.log(t("daemon.stopped", { pid: res.pid ?? 0 }));
+    else console.log(t("daemon.notRunning"));
+    return;
+  }
+
+  if (cmd === "status") {
+    const st = await getStatus();
+    if (!st.running) {
+      console.log(t("daemon.statusStopped"));
+      return;
+    }
+    console.log(t("daemon.statusRunning"));
+    console.log(t("daemon.statusPid", { pid: st.pid ?? 0 }));
+    console.log(t("daemon.statusUrl", { host: st.host ?? "", port: st.port ?? 0 }));
+    if (st.startedAt) console.log(t("daemon.statusStartedAt", { time: st.startedAt }));
+    if (st.health) {
+      console.log(t("daemon.statusHealth", { status: st.health.status ?? "ok" }));
+      console.log(t("daemon.statusAdapters", { list: (st.health.adapters ?? []).join(", ") || "(none)" }));
+      console.log(t("daemon.statusProviders", { list: (st.health.providers ?? []).join(", ") || "(none)" }));
+    } else {
+      console.log(t("daemon.statusUnhealthy"));
+    }
+    console.log(t("daemon.statusLog", { path: st.logFile }));
+    return;
+  }
+
   if (cmd === "serve") {
     const { cfg, registry, loaded, errors } = await buildRegistry();
     if (flags.port) cfg.port = Number(flags.port);
@@ -439,6 +510,18 @@ async function main() {
 
     const app = createApp(registry);
     serve({ fetch: app.fetch, hostname: cfg.host, port: cfg.port }, (info) => {
+      // 记录 pid，便于 status/stop 管理（前台运行也可被 stop）
+      writePidInfo({ pid: process.pid, host: cfg.host, port: info.port, startedAt: new Date().toISOString() });
+      const cleanup = () => removePidFile();
+      process.on("exit", cleanup);
+      process.on("SIGINT", () => {
+        cleanup();
+        process.exit(0);
+      });
+      process.on("SIGTERM", () => {
+        cleanup();
+        process.exit(0);
+      });
       console.log(t("serve.listening", { host: cfg.host, port: info.port }));
       console.log(t("serve.adapters", { list: registry.listAdapters().map((a) => a.id).join(", ") || "(none)" }));
       console.log(t("serve.providers", { list: registry.listProviders().map((p) => p.id).join(", ") || "(none)" }));
