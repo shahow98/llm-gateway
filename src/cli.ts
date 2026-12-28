@@ -14,6 +14,9 @@
  */
 
 import { serve } from "@hono/node-server";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   CONFIG_VERSION,
   ensurePluginDirs,
@@ -66,6 +69,30 @@ async function buildRegistry() {
     cfg.providers.enabled,
   );
   return { cfg, registry, loaded, errors };
+}
+
+/** 扫描插件目录，返回可用插件 id（不依赖 enabled 列表） */
+async function scanPluginIds(cfg: ProxyConfig): Promise<{ adapters: string[]; providers: string[] }> {
+  const adapters: string[] = [];
+  const providers: string[] = [];
+  const scan = async (dirs: string[], out: string[]) => {
+    for (const dir of dirs) {
+      if (!fs.existsSync(dir)) continue;
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.endsWith(".js") && !name.endsWith(".mjs")) continue;
+        try {
+          const mod = await import(pathToFileURL(path.join(dir, name)).href);
+          const obj = mod.default ?? mod.adapter ?? mod.provider;
+          if (obj && typeof obj.id === "string") out.push(obj.id);
+        } catch {
+          /* 跳过加载失败的插件 */
+        }
+      }
+    }
+  };
+  await scan(cfg.adapters.dirs, adapters);
+  await scan(cfg.providers.dirs, providers);
+  return { adapters, providers };
 }
 
 /** 刷新所有已开启 harness 的模型列表（provider 模型变动时调用） */
@@ -216,12 +243,49 @@ async function main() {
   }
 
   if (cmd === "plugins") {
-    const { registry, loaded, errors } = await buildRegistry();
-    console.log("adapters:", registry.listAdapters().map((a) => a.id).join(", ") || "(none)");
-    console.log("providers:", registry.listProviders().map((p) => p.id).join(", ") || "(none)");
-    if (loaded.length) console.log(t("serve.loadedPlugins", { list: loaded.join(", ") }));
-    if (errors.length) console.error(t("serve.pluginErrors", { errors: errors.join("\n  ") }));
-    return;
+    const sub = rest[0];
+    const { cfg, registry, loaded, errors } = await buildRegistry();
+
+    if (sub === "list" || !sub) {
+      console.log("adapters:", registry.listAdapters().map((a) => a.id).join(", ") || "(none)");
+      console.log("providers:", registry.listProviders().map((p) => p.id).join(", ") || "(none)");
+      if (loaded.length) console.log(t("serve.loadedPlugins", { list: loaded.join(", ") }));
+      if (errors.length) console.error(t("serve.pluginErrors", { errors: errors.join("\n  ") }));
+      return;
+    }
+
+    if (sub === "enable" || sub === "disable") {
+      const id = rest[1];
+      if (!id) {
+        console.error(t("plugins.usageEnable"));
+        process.exit(1);
+      }
+      // 扫描目录找到插件 id（不依赖 enabled 列表）
+      const available = await scanPluginIds(cfg);
+      const kind = available.providers.includes(id)
+        ? "providers"
+        : available.adapters.includes(id)
+          ? "adapters"
+          : null;
+      if (!kind) {
+        console.error(t("plugins.notFound", { id, dirs: [...cfg.providers.dirs, ...cfg.adapters.dirs].join(", ") }));
+        process.exit(1);
+      }
+      const list = cfg[kind].enabled;
+      if (sub === "enable") {
+        if (!list.includes(id)) list.push(id);
+        saveConfig(cfg);
+        console.log(t("plugins.enabled", { id, kind }));
+      } else {
+        cfg[kind].enabled = list.filter((x) => x !== id);
+        saveConfig(cfg);
+        console.log(t("plugins.disabled", { id, kind }));
+      }
+      return;
+    }
+
+    console.error(t("plugins.usage"));
+    process.exit(1);
   }
 
   if (cmd === "models") {

@@ -162,3 +162,13 @@ CLI 默认英文。`init` 向导第一步可选 English / 中文，选择结果�
 llm-gateway config set language zh   # 切换为中文
 llm-gateway config set language en   # 切换为英文
 ```
+
+## 插件管理
+
+```bash
+llm-gateway plugins list              # 列出已加载插件
+llm-gateway plugins enable srdcloud   # 启用 provider（写入 config.json）
+llm-gateway plugins disable srdcloud  # 禁用
+```
+
+`enable` 会扫描 `~/.llm-gateway/providers/` 和 `adapters/` 找到插件 id，自动判断是 provider 还是 adapter，并写入 `config.json` 的 `enabled` 列表。启用后需重启 `serve` 生效。
