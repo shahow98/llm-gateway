@@ -1,6 +1,6 @@
 {
   "name": "@kezh/llm-gateway",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Plugin-based local LLM gateway: OpenAI Chat / OpenAI Responses / Anthropic Messages with pluggable protocol adapters and providers",
   "type": "module",
   "bin": {
@@ -31,5 +31,14 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0",
     "vitest": "^5.1.2"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shahow98/llm-gateway.git"
+  },
+  "homepage": "https://github.com/shahow98/llm-gateway#readme",
+  "bugs": {
+    "url": "https://github.com/shahow98/llm-gateway/issues"
+  },
+  "license": "MIT"
 }
