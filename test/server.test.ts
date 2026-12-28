@@ -1,0 +1,107 @@
+import { describe, it, expect } from "vitest";
+import { createApp } from "../src/server.ts";
+import { Registry } from "../src/core/registry.ts";
+import { registerBuiltinAdapters } from "../src/core/builtin.ts";
+import type { IREvent, IRRequest, ModelInfo } from "../src/core/ir.ts";
+import type { Provider } from "../src/core/registry.ts";
+
+const echoProvider: Provider = {
+  id: "echo",
+  async listModels(): Promise<ModelInfo[]> {
+    return [
+      {
+        id: "echo-1",
+        contextWindow: 1000,
+        maxTokens: 100,
+        capabilities: { vision: false, tools: true, thinking: { switchable: false, efforts: [] } },
+      },
+    ];
+  },
+  async *chat(req: IRRequest): AsyncIterable<IREvent> {
+    const text = req.messages[0]?.content[0]?.type === "text" ? req.messages[0].content[0].text : "";
+    yield { type: "message_start", id: "e1", model: req.model };
+    yield { type: "content_block_start", index: 0, block: { type: "text", text: "" } };
+    yield { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `echo:${text}` } };
+    yield { type: "content_block_stop", index: 0 };
+    yield { type: "message_delta", stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 2 } };
+    yield { type: "message_stop" };
+  },
+};
+
+function makeApp() {
+  const registry = new Registry();
+  registerBuiltinAdapters(registry, ["openai-chat", "openai-responses", "anthropic-messages"]);
+  registry.registerProvider(echoProvider);
+  return createApp(registry);
+}
+
+describe("server", () => {
+  it("GET /health", async () => {
+    const app = makeApp();
+    const res = await app.request("/health");
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.status).toBe("ok");
+    expect(body.providers).toContain("echo");
+  });
+
+  it("GET /v1/models", async () => {
+    const app = makeApp();
+    const res = await app.request("/v1/models");
+    const body: any = await res.json();
+    expect(body.object).toBe("list");
+    expect(body.data[0].id).toBe("echo/echo-1");
+  });
+
+  it("POST /v1/chat/completions", async () => {
+    const app = makeApp();
+    const res = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "echo/echo-1", messages: [{ role: "user", content: "hi" }] }),
+    });
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.choices[0].message.content).toBe("echo:hi");
+  });
+
+  it("POST /v1/messages", async () => {
+    const app = makeApp();
+    const res = await app.request("/v1/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "echo-1", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }),
+    });
+    const body: any = await res.json();
+    expect(body.type).toBe("message");
+    expect(body.content[0].text).toBe("echo:hi");
+  });
+
+  it("POST /v1/responses", async () => {
+    const app = makeApp();
+    const res = await app.request("/v1/responses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "echo-1", input: "hi" }),
+    });
+    const body: any = await res.json();
+    expect(body.object).toBe("response");
+    expect(body.output[0].content[0].text).toBe("echo:hi");
+  });
+
+  it("404 for unknown route", async () => {
+    const app = makeApp();
+    const res = await app.request("/v1/unknown", { method: "POST" });
+    expect(res.status).toBe(404);
+  });
+
+  it("500 when no provider for model", async () => {
+    const app = makeApp();
+    const res = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "nope", messages: [{ role: "user", content: "hi" }] }),
+    });
+    expect(res.status).toBe(500);
+  });
+});

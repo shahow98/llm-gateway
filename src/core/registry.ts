@@ -13,6 +13,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { IREvent, IRRequest, IRResponse, ModelInfo } from "./ir.ts";
 
 export interface AdapterContext {
@@ -111,7 +112,7 @@ export async function loadPluginsFromDirs(
       if (!name.endsWith(".js") && !name.endsWith(".mjs")) continue;
       const full = path.join(dir, name);
       try {
-        const mod = await import(`file://${full.replace(/\\/g, "/")}`);
+        const mod = await import(pathToFileURL(full).href);
         const obj = mod.default ?? mod.adapter ?? mod.provider;
         if (!obj || typeof obj.id !== "string") {
           errors.push(`${full}: 缺少 id`);
