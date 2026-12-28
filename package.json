@@ -4,7 +4,7 @@
   "description": "Plugin-based local LLM gateway: OpenAI Chat / OpenAI Responses / Anthropic Messages with pluggable protocol adapters and providers",
   "type": "module",
   "bin": {
-    "llm-gateway": "./dist/cli.js"
+    "llm-gateway": "dist/cli.js"
   },
   "files": [
     "dist",
