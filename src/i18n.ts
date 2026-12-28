@@ -55,11 +55,15 @@ const MESSAGES: Record<Lang, Record<string, string>> = {
 
     "models.fetchFailed": "[{id}] Failed to fetch models: {error}",
 
-    "plugins.usage": "Usage: llm-gateway plugins [list|enable <id>|disable <id>]",
+    "plugins.usage": "Usage: llm-gateway plugins [list|enable [id]|disable [id]]",
     "plugins.usageEnable": "Usage: llm-gateway plugins enable <id>",
     "plugins.notFound": "Plugin \"{id}\" not found in: {dirs}",
     "plugins.enabled": "✓ Enabled {kind}: {id}",
     "plugins.disabled": "✓ Disabled {kind}: {id}",
+    "plugins.available": "Available plugins:",
+    "plugins.pick": "Select plugins (comma-separated numbers)",
+    "plugins.noneFound": "No plugins found in: {dirs}",
+    "plugins.nothingPicked": "Nothing selected.",
 
     "serve.listening": "llm-gateway listening on http://{host}:{port}",
     "serve.adapters": "  adapters: {list}",
@@ -79,7 +83,7 @@ Usage:
   llm-gateway harness disable <id>                     Disable proxy and restore config
   llm-gateway harness sync                             Refresh models for enabled harnesses
   llm-gateway config [get|set k v]                     View/modify config
-  llm-gateway plugins [list|enable <id>|disable <id>]  List/enable/disable plugins
+  llm-gateway plugins [list|enable [id]|disable [id]]  List/enable/disable plugins (interactive if no id)
   llm-gateway models                                   List models
 
 Supported harnesses: {harnesses}
@@ -134,11 +138,15 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
 
     "models.fetchFailed": "[{id}] 获取模型失败: {error}",
 
-    "plugins.usage": "用法: llm-gateway plugins [list|enable <id>|disable <id>]",
+    "plugins.usage": "用法: llm-gateway plugins [list|enable [id]|disable [id]]",
     "plugins.usageEnable": "用法: llm-gateway plugins enable <id>",
     "plugins.notFound": "未找到插件 \"{id}\"（搜索目录: {dirs}）",
     "plugins.enabled": "✓ 已启用 {kind}: {id}",
     "plugins.disabled": "✓ 已禁用 {kind}: {id}",
+    "plugins.available": "可用插件：",
+    "plugins.pick": "选择插件（逗号分隔编号）",
+    "plugins.noneFound": "未找到任何插件（搜索目录: {dirs}）",
+    "plugins.nothingPicked": "未选择任何插件。",
 
     "serve.listening": "llm-gateway 已启动 http://{host}:{port}",
     "serve.adapters": "  adapters: {list}",
@@ -158,7 +166,7 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
   llm-gateway harness disable <id>                     关闭代理并还原配置
   llm-gateway harness sync                             刷新已开启 harness 的模型
   llm-gateway config [get|set k v]                     查看/修改配置
-  llm-gateway plugins [list|enable <id>|disable <id>]  列出/启用/禁用插件
+  llm-gateway plugins [list|enable [id]|disable [id]]  列出/启用/禁用插件（无 id 时交互选择）
   llm-gateway models                                   列出模型
 
 支持的 harness: {harnesses}

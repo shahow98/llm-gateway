@@ -172,3 +172,17 @@ llm-gateway plugins disable srdcloud  # 禁用
 ```
 
 `enable` 会扫描 `~/.llm-gateway/providers/` 和 `adapters/` 找到插件 id，自动判断是 provider 还是 adapter，并写入 `config.json` 的 `enabled` 列表。启用后需重启 `serve` 生效。
+
+无 id 时进入交互式选择：
+
+```bash
+$ llm-gateway plugins enable
+可用插件：
+  1. ○ echo  (providers)
+  2. ● srdcloud  (providers)
+  3. ○ simple  (adapters)
+选择插件（逗号分隔编号） [1]: 1
+✓ 已启用 providers: echo
+```
+
+`●` 表示已启用，`○` 表示未启用。支持逗号分隔多选（如 `1,3`）。

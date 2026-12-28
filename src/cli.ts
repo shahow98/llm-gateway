@@ -95,6 +95,58 @@ async function scanPluginIds(cfg: ProxyConfig): Promise<{ adapters: string[]; pr
   return { adapters, providers };
 }
 
+/** 扫描插件目录，返回带文件路径的详细信息 */
+async function scanPluginDetails(
+  cfg: ProxyConfig,
+): Promise<Array<{ id: string; kind: "providers" | "adapters"; file: string; enabled: boolean }>> {
+  const out: Array<{ id: string; kind: "providers" | "adapters"; file: string; enabled: boolean }> = [];
+  const scan = async (dirs: string[], kind: "providers" | "adapters") => {
+    for (const dir of dirs) {
+      if (!fs.existsSync(dir)) continue;
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.endsWith(".js") && !name.endsWith(".mjs")) continue;
+        const file = path.join(dir, name);
+        try {
+          const mod = await import(pathToFileURL(file).href);
+          const obj = mod.default ?? mod.adapter ?? mod.provider;
+          if (obj && typeof obj.id === "string") {
+            out.push({ id: obj.id, kind, file, enabled: cfg[kind].enabled.includes(obj.id) });
+          }
+        } catch {
+          /* 跳过加载失败的插件 */
+        }
+      }
+    }
+  };
+  await scan(cfg.providers.dirs, "providers");
+  await scan(cfg.adapters.dirs, "adapters");
+  return out;
+}
+
+/** 交互式选择插件（返回选中的 id 列表） */
+async function pickPlugins(
+  items: Array<{ id: string; kind: "providers" | "adapters"; enabled: boolean }>,
+  prompt: string,
+): Promise<string[]> {
+  const readline = await import("node:readline/promises");
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const mark = it.enabled ? "●" : "○";
+      console.log(`  ${i + 1}. ${mark} ${it.id}  (${it.kind})`);
+    }
+    const ans = (await rl.question(`${prompt} [1]: `)).trim();
+    const nums = (ans || "1")
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 1 && n <= items.length);
+    return nums.map((n) => items[n - 1].id);
+  } finally {
+    rl.close();
+  }
+}
+
 /** 刷新所有已开启 harness 的模型列表（provider 模型变动时调用） */
 async function syncHarnesses(cfg: ProxyConfig, registry: Registry): Promise<void> {
   const baseUrl = `http://${cfg.host}:${cfg.port}`;
@@ -256,9 +308,31 @@ async function main() {
 
     if (sub === "enable" || sub === "disable") {
       const id = rest[1];
+      // 无 id 时进入交互式选择
       if (!id) {
-        console.error(t("plugins.usageEnable"));
-        process.exit(1);
+        const details = await scanPluginDetails(cfg);
+        if (details.length === 0) {
+          console.error(t("plugins.noneFound", { dirs: [...cfg.providers.dirs, ...cfg.adapters.dirs].join(", ") }));
+          process.exit(1);
+        }
+        console.log(t("plugins.available"));
+        const picked = await pickPlugins(details, t("plugins.pick"));
+        if (picked.length === 0) {
+          console.log(t("plugins.nothingPicked"));
+          return;
+        }
+        for (const pid of picked) {
+          const kind = details.find((d) => d.id === pid)!.kind;
+          const list = cfg[kind].enabled;
+          if (sub === "enable") {
+            if (!list.includes(pid)) list.push(pid);
+          } else {
+            cfg[kind].enabled = list.filter((x) => x !== pid);
+          }
+          console.log(t(sub === "enable" ? "plugins.enabled" : "plugins.disabled", { id: pid, kind }));
+        }
+        saveConfig(cfg);
+        return;
       }
       // 扫描目录找到插件 id（不依赖 enabled 列表）
       const available = await scanPluginIds(cfg);
