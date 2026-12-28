@@ -27,6 +27,7 @@ const ENV_KEYS = [
   "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME",
   "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME",
   "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+  "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
 ];
 
 function settingsFile(): string {
@@ -71,15 +72,17 @@ export const claudeCodeHarness: HarnessAdapter = {
     const file = settingsFile();
     const data = readJson(file);
 
-    // 备份原值（仅首次）
+    // 备份原值（首次全量；后续只补新增的 key，不覆盖已有备份）
     const existing = getBackups("claude-code");
-    if (existing.length === 0) {
-      const entries: BackupEntry[] = ENV_KEYS.map((key) => {
-        const { value, existed } = getAtPath(data, ["env", key]);
-        return { file, path: ["env", key], original: value, existed };
-      });
-      setBackups("claude-code", entries);
+    const backedUp = new Set(existing.map((b) => b.path.join(".")));
+    const missing: BackupEntry[] = [];
+    for (const key of ENV_KEYS) {
+      const p = ["env", key];
+      if (backedUp.has(p.join("."))) continue;
+      const { value, existed } = getAtPath(data, p);
+      missing.push({ file, path: p, original: value, existed });
     }
+    if (missing.length > 0) setBackups("claude-code", [...existing, ...missing]);
 
     // 选模型：优先第一个模型作为默认，其余按 opus/sonnet/haiku 分配
     const ids = opts.models.map((m) => m.id);
@@ -89,6 +92,14 @@ export const claudeCodeHarness: HarnessAdapter = {
     setAtPath(data, ["env", "ANTHROPIC_AUTH_TOKEN"], "llm-gateway");
     // 开启网关模型发现（/model 选择器才能列出 gateway 的模型）
     setAtPath(data, ["env", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"], "1");
+    // 自动压缩窗口低于 100k 会触发 Claude Code 警告，修正为 100000
+    const compactRaw = data?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    if (compactRaw !== undefined) {
+      const n = Number(String(compactRaw).replace(/k$/i, "000"));
+      if (Number.isFinite(n) && n > 0 && n < 100000) {
+        setAtPath(data, ["env", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "100000");
+      }
+    }
     setAtPath(data, ["env", "ANTHROPIC_MODEL"], pick(0));
     setAtPath(data, ["env", "ANTHROPIC_DEFAULT_OPUS_MODEL"], pick(0));
     setAtPath(data, ["env", "ANTHROPIC_DEFAULT_SONNET_MODEL"], pick(1));
