@@ -217,6 +217,58 @@ async function syncHarnesses(cfg: ProxyConfig, registry: Registry): Promise<void
   }
 }
 
+/** 交互式选择 harness（返回 id） */
+async function pickHarness(
+  rl: { ask(q: string): Promise<string> },
+  items: Array<{ id: string; displayName: string; status: string }>,
+  prompt: string,
+): Promise<string | undefined> {
+  for (let i = 0; i < items.length; i++) {
+    console.log(`  ${i + 1}. ${items[i].displayName}  [${items[i].status}]`);
+  }
+  const ans = (await rl.ask(`${prompt} [1]: `)).trim() || "1";
+  const n = Number(ans);
+  if (!Number.isInteger(n) || n < 1 || n > items.length) {
+    console.log(t("harness.invalidChoice", { choice: ans }));
+    return undefined;
+  }
+  return items[n - 1].id;
+}
+
+/** 交互式选择协议（返回协议 id） */
+async function pickProtocol(
+  rl: { ask(q: string): Promise<string> },
+  name: string,
+  protocols: string[],
+): Promise<string> {
+  if (protocols.length === 1) return protocols[0];
+  console.log(`\n${t("init.protocolTitle", { name })}`);
+  for (let i = 0; i < protocols.length; i++) console.log(`  ${i + 1}. ${protocols[i]}`);
+  const ans = (await rl.ask(`${t("harness.pickProtocol", { name })} [1]: `)).trim() || "1";
+  const idx = Number(ans) - 1;
+  return idx >= 0 && idx < protocols.length ? protocols[idx] : protocols[0];
+}
+
+/** 交互式选择 dsh profile（返回 profile 名） */
+async function pickProfile(
+  rl: { ask(q: string): Promise<string> },
+  name: string,
+  note?: string,
+): Promise<string | undefined> {
+  const profiles = (note ?? "")
+    .replace(/^profiles:\s*/, "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (profiles.length === 0) return undefined;
+  if (profiles.length === 1) return profiles[0];
+  console.log(`\n${t("init.dshProfiles", { profiles: profiles.join(", ") })}`);
+  for (let i = 0; i < profiles.length; i++) console.log(`  ${i + 1}. ${profiles[i]}`);
+  const ans = (await rl.ask(`${t("harness.pickProfile", { name })} [1]: `)).trim() || "1";
+  const idx = Number(ans) - 1;
+  return idx >= 0 && idx < profiles.length ? profiles[idx] : profiles[0];
+}
+
 /** 交互式选择 harness 的模型槽位（llm-gateway harness models [id]） */
 async function pickHarnessModels(cfg: ProxyConfig, registry: Registry, idArg?: string): Promise<void> {
   const { createPrompter } = await import("./prompt.ts");
@@ -322,11 +374,41 @@ async function main() {
     }
 
     if (sub === "enable") {
-      const id = rest[1];
+      let id = rest[1];
+      let protocol = typeof flags.protocol === "string" ? flags.protocol : undefined;
+      let profile = typeof flags.profile === "string" ? flags.profile : undefined;
+
+      // 无 id 时交互式选择
       if (!id) {
-        console.error(t("harness.usageEnable"));
-        process.exit(1);
+        const { createPrompter } = await import("./prompt.ts");
+        const rl = createPrompter();
+        try {
+          const installed = listHarnesses().filter((h) => h.detect().installed);
+          if (installed.length === 0) {
+            console.log(t("harness.noInstalled", { list: listHarnesses().map((h) => h.id).join(", ") }));
+            return;
+          }
+          const items = installed.map((h) => {
+            const hc = cfg.harnesses[h.id];
+            const status = hc?.enabled
+              ? t("harness.status.proxied")
+              : h.isProxied()
+                ? t("harness.status.proxied")
+                : t("harness.status.notProxied");
+            return { id: h.id, displayName: h.displayName, status };
+          });
+          console.log(`\n${t("harness.pickHarness")}:`);
+          const picked = await pickHarness(rl, items, t("harness.pickHarness"));
+          if (!picked) return;
+          id = picked;
+          const h = getHarness(picked)!;
+          if (!protocol) protocol = await pickProtocol(rl, h.displayName, h.protocols);
+          if (picked === "dsh" && !profile) profile = await pickProfile(rl, h.displayName, h.detect().note);
+        } finally {
+          rl.close();
+        }
       }
+
       if (!isSupportedHarness(id)) {
         console.error(t("harness.unsupported", { id, supported: listHarnesses().map((h) => h.id).join(", ") }));
         console.error(t("harness.issueHint"));
@@ -338,7 +420,7 @@ async function main() {
         console.error(t("harness.notInstalled", { name: h.displayName, path: det.configPath ?? "" }));
         process.exit(1);
       }
-      const protocol = typeof flags.protocol === "string" ? flags.protocol : h.protocols[0];
+      protocol = protocol ?? h.protocols[0];
       if (!h.protocols.includes(protocol)) {
         console.error(
           t("harness.protocolUnsupported", {
@@ -349,7 +431,6 @@ async function main() {
         );
         process.exit(1);
       }
-      const profile = typeof flags.profile === "string" ? flags.profile : undefined;
       let models = await collectAllModels(registry);
       if (id === "claude-code") {
         models = ensureClaudeAliases(cfg, models);
@@ -380,10 +461,28 @@ async function main() {
     }
 
     if (sub === "disable") {
-      const id = rest[1];
+      let id = rest[1];
       if (!id) {
-        console.error(t("harness.usageDisable"));
-        process.exit(1);
+        const { createPrompter } = await import("./prompt.ts");
+        const rl = createPrompter();
+        try {
+          const enabled = listHarnesses().filter((h) => cfg.harnesses[h.id]?.enabled || h.isProxied());
+          if (enabled.length === 0) {
+            console.log(t("harness.noneEnabled"));
+            return;
+          }
+          const items = enabled.map((h) => ({
+            id: h.id,
+            displayName: h.displayName,
+            status: t("harness.status.proxied"),
+          }));
+          console.log(`\n${t("harness.pickDisable")}:`);
+          const picked = await pickHarness(rl, items, t("harness.pickDisable"));
+          if (!picked) return;
+          id = picked;
+        } finally {
+          rl.close();
+        }
       }
       if (!isSupportedHarness(id)) {
         console.error(t("harness.unsupported", { id, supported: listHarnesses().map((h) => h.id).join(", ") }));

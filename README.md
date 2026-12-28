@@ -126,9 +126,11 @@ llm-gateway 可以自动把 harness 的模型配置指向自己，关闭时精�
 ```bash
 llm-gateway init                          # 交互式向导：端口 + 选择 harness + 协议
 llm-gateway harness list                  # 查看状态
+llm-gateway harness enable                # 交互式选择 harness / 协议 / profile
 llm-gateway harness enable pi             # 开启代理（默认协议）
 llm-gateway harness enable pi --protocol openai-responses
 llm-gateway harness enable dsh --profile desktop
+llm-gateway harness disable               # 交互式选择要关闭的 harness
 llm-gateway harness disable pi            # 关闭代理并还原原配置
 llm-gateway harness sync                  # 重新拉模型并刷新所有已开启的 harness
 ```
