@@ -103,6 +103,8 @@ describe("claude-code harness", () => {
     expect(data.env.ANTHROPIC_AUTH_TOKEN).toBe("llm-gateway");
     expect(data.env.ANTHROPIC_MODEL).toBe("srdcloud/GLM-5.3-TokenPlan");
     expect(data.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan");
+    expect(data.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("256000");
+    expect(data.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe("1");
     expect(data.env.OTHER).toBe("1");
 
     claudeCodeHarness.restore();
@@ -110,7 +112,24 @@ describe("claude-code harness", () => {
     const after = JSON.parse(fs.readFileSync(file, "utf8"));
     expect(after.env.ANTHROPIC_BASE_URL).toBe("https://api.deepseek.com/anthropic");
     expect(after.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    expect(after.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
     expect(after.env.OTHER).toBe("1");
+  });
+
+  it("removes invalid AUTO_COMPACT_WINDOW below 100k", async () => {
+    const { claudeCodeHarness } = await import("../src/harnesses/claude-code.ts");
+    const dir = path.join(tmpHome, ".claude");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "settings.json");
+    fs.writeFileSync(file, JSON.stringify({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "92000" } }, null, 2));
+
+    claudeCodeHarness.apply({ baseUrl: "http://127.0.0.1:3456", protocol: "anthropic-messages", models });
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(data.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+
+    claudeCodeHarness.restore();
+    const after = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(after.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("92000");
   });
 });
 

@@ -205,3 +205,15 @@ Claude Code 的网关模型发现（`/model` 选择器列出 gateway 模型）�
 ```
 
 gateway 收到别名请求时自动解析回真实模型 id。`/v1/models` 同时返回原始 id 和别名。
+
+### Claude Code 上下文窗口
+
+Claude Code 不认识 gateway 的模型 id，默认按 **200k** 估算上下文窗口。`harness enable claude-code` 会用默认模型的真实 `contextWindow`（来自 provider 元数据）写入：
+
+```
+CLAUDE_CODE_MAX_CONTEXT_TOKENS=<默认模型的 contextWindow>
+```
+
+例如 GLM-5.3 是 256000。这样自动压缩按真实窗口触发。
+
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` 是手动覆盖压缩阈值，**一般不需要设置**（留空即 `auto`，按模型自动选）。若已设置且低于 100k（Claude Code 硬性下限），harness 会移除它避免启动警告。

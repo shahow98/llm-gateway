@@ -27,6 +27,7 @@ const ENV_KEYS = [
   "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME",
   "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME",
   "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+  "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
   "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
 ];
 
@@ -92,12 +93,18 @@ export const claudeCodeHarness: HarnessAdapter = {
     setAtPath(data, ["env", "ANTHROPIC_AUTH_TOKEN"], "llm-gateway");
     // 开启网关模型发现（/model 选择器才能列出 gateway 的模型）
     setAtPath(data, ["env", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"], "1");
-    // 自动压缩窗口低于 100k 会触发 Claude Code 警告，修正为 100000
+    // 上下文窗口：Claude Code 不认识 gateway 的模型 id，默认按 200k 估算。
+    // 用默认模型的真实 contextWindow 覆盖（来自 provider 元数据）。
+    const defaultCtx = opts.models[0]?.contextWindow;
+    if (defaultCtx && defaultCtx > 0) {
+      setAtPath(data, ["env", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"], String(defaultCtx));
+    }
+    // 自动压缩窗口：低于 100k 是非法值（CC 会警告并忽略），直接移除让 CC 用 auto
     const compactRaw = data?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
     if (compactRaw !== undefined) {
       const n = Number(String(compactRaw).replace(/k$/i, "000"));
       if (Number.isFinite(n) && n > 0 && n < 100000) {
-        setAtPath(data, ["env", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "100000");
+        deleteAtPath(data, ["env", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"]);
       }
     }
     setAtPath(data, ["env", "ANTHROPIC_MODEL"], pick(0));
