@@ -193,6 +193,9 @@ describe("dsh harness", () => {
     expect(llm.config.providers["llm-gateway"].api).toBe("openai-completions");
     expect(llm.config.providers["llm-gateway"].headers).toEqual({ Authorization: "Bearer llm-gateway" });
     expect(llm.config.providers["llm-gateway"].models).toHaveLength(2);
+    // 推理模型 maxTokens 下限 64000，避免 16000 被 reasoning 吃光
+    expect(llm.config.providers["llm-gateway"].models[0].maxTokens).toBe(64000);
+    expect(llm.config.providers["llm-gateway"].models[1].maxTokens).toBe(64000);
     const def = doc.find((e: any) => e.id === "agent-default-model");
     expect(def.config.provider).toBe("llm-gateway");
     expect(def.config.model).toBe("srdcloud/GLM-5.3-TokenPlan");

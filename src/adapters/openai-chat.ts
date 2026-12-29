@@ -4,7 +4,7 @@
  */
 
 import { parseThinkingEffort } from "../core/ir.ts";
-import type { IREvent, IRMessage, IRRequest, IRResponse, IRTool } from "../core/ir.ts";
+import type { IREvent, IRMessage, IRRequest, IRResponse, IRTool, IRUsage } from "../core/ir.ts";
 import type { AdapterContext, ProtocolAdapter } from "../core/registry.ts";
 
 function parseContent(content: any): IRMessage["content"] {
@@ -136,6 +136,26 @@ function mapStopReason(r: IRResponse["stopReason"]): string {
   }
 }
 
+function toOpenAIUsage(usage: IRUsage) {
+  // OpenAI 的 prompt_tokens 包含缓存命中；IR 的 inputTokens 只放未缓存部分。
+  const cacheRead = usage.cacheReadTokens ?? 0;
+  const cacheWrite = usage.cacheWriteTokens ?? 0;
+  const promptTokens = usage.inputTokens + cacheRead + cacheWrite;
+  return {
+    prompt_tokens: promptTokens,
+    completion_tokens: usage.outputTokens,
+    total_tokens: promptTokens + usage.outputTokens,
+    ...(cacheRead || cacheWrite
+      ? {
+          prompt_tokens_details: {
+            cached_tokens: cacheRead,
+            ...(cacheWrite ? { cache_write_tokens: cacheWrite } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 function encodeResponse(resp: IRResponse): unknown {
   const text = resp.content
     .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
@@ -170,24 +190,21 @@ function encodeResponse(resp: IRResponse): unknown {
         finish_reason: mapStopReason(resp.stopReason),
       },
     ],
-    usage: {
-      prompt_tokens: resp.usage.inputTokens,
-      completion_tokens: resp.usage.outputTokens,
-      total_tokens: resp.usage.inputTokens + resp.usage.outputTokens,
-    },
+    usage: toOpenAIUsage(resp.usage),
   };
 }
 
 function encodeStreamEvent(ev: IREvent, ctx: AdapterContext): string | null {
   const id = (ctx as any).__id ?? "chatcmpl";
   const model = (ctx as any).__model ?? "";
-  const chunk = (delta: any, finish: string | null = null) =>
+  const chunk = (delta: any, finish: string | null = null, usage?: IRUsage) =>
     `data: ${JSON.stringify({
       id,
       object: "chat.completion.chunk",
       created: Math.floor(Date.now() / 1000),
       model,
       choices: [{ index: 0, delta, finish_reason: finish }],
+      ...(usage ? { usage: toOpenAIUsage(usage) } : {}),
     })}\n\n`;
 
   switch (ev.type) {
@@ -219,7 +236,7 @@ function encodeStreamEvent(ev: IREvent, ctx: AdapterContext): string | null {
       }
       return null;
     case "message_delta":
-      return chunk({}, mapStopReason(ev.stopReason ?? "end_turn"));
+      return chunk({}, mapStopReason(ev.stopReason ?? "end_turn"), ev.usage);
     case "message_stop":
       return "data: [DONE]\n\n";
     case "error":

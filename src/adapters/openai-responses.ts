@@ -4,7 +4,7 @@
  */
 
 import { parseThinkingEffort } from "../core/ir.ts";
-import type { IREvent, IRMessage, IRRequest, IRResponse, IRTool } from "../core/ir.ts";
+import type { IREvent, IRMessage, IRRequest, IRResponse, IRTool, IRUsage } from "../core/ir.ts";
 import type { AdapterContext, ProtocolAdapter } from "../core/registry.ts";
 
 function parseContent(content: any): IRMessage["content"] {
@@ -116,6 +116,25 @@ function mapStopReason(r: IRResponse["stopReason"]): string {
   }
 }
 
+function toResponsesUsage(usage: IRUsage) {
+  const cacheRead = usage.cacheReadTokens ?? 0;
+  const cacheWrite = usage.cacheWriteTokens ?? 0;
+  const inputTokens = usage.inputTokens + cacheRead + cacheWrite;
+  return {
+    input_tokens: inputTokens,
+    output_tokens: usage.outputTokens,
+    total_tokens: inputTokens + usage.outputTokens,
+    ...(cacheRead || cacheWrite
+      ? {
+          input_tokens_details: {
+            cached_tokens: cacheRead,
+            ...(cacheWrite ? { cache_write_tokens: cacheWrite } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 function encodeResponse(resp: IRResponse): unknown {
   const output: any[] = [];
   for (const b of resp.content) {
@@ -145,11 +164,7 @@ function encodeResponse(resp: IRResponse): unknown {
     status: mapStopReason(resp.stopReason),
     model: resp.model,
     output,
-    usage: {
-      input_tokens: resp.usage.inputTokens,
-      output_tokens: resp.usage.outputTokens,
-      total_tokens: resp.usage.inputTokens + resp.usage.outputTokens,
-    },
+    usage: toResponsesUsage(resp.usage),
   };
 }
 
@@ -207,11 +222,19 @@ function encodeStreamEvent(ev: IREvent, ctx: AdapterContext): string | null {
         output_index: ev.index,
       });
     case "message_delta":
+      if (ev.usage) state.__usage = ev.usage;
       return null;
     case "message_stop":
       return sse("response.completed", {
         type: "response.completed",
-        response: { id: state.__id ?? "", object: "response", status: "completed", model: state.__model ?? "", output: [] },
+        response: {
+          id: state.__id ?? "",
+          object: "response",
+          status: "completed",
+          model: state.__model ?? "",
+          output: [],
+          ...(state.__usage ? { usage: toResponsesUsage(state.__usage) } : {}),
+        },
       });
     case "error":
       return sse("error", { type: "error", error: { type: ev.error.type, message: ev.error.message } });

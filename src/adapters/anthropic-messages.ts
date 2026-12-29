@@ -132,6 +132,8 @@ function encodeResponse(resp: IRResponse): unknown {
     usage: {
       input_tokens: resp.usage.inputTokens,
       output_tokens: resp.usage.outputTokens,
+      ...(resp.usage.cacheReadTokens ? { cache_read_input_tokens: resp.usage.cacheReadTokens } : {}),
+      ...(resp.usage.cacheWriteTokens ? { cache_creation_input_tokens: resp.usage.cacheWriteTokens } : {}),
     },
   };
 }
@@ -195,7 +197,12 @@ function encodeStreamEvent(ev: IREvent): string | null {
       return sse("message_delta", {
         type: "message_delta",
         delta: { stop_reason: mapStopReason(ev.stopReason ?? "end_turn"), stop_sequence: null },
-        usage: { output_tokens: ev.usage?.outputTokens ?? 0 },
+        usage: {
+          output_tokens: ev.usage?.outputTokens ?? 0,
+          ...(ev.usage ? { input_tokens: ev.usage.inputTokens } : {}),
+          ...(ev.usage?.cacheReadTokens ? { cache_read_input_tokens: ev.usage.cacheReadTokens } : {}),
+          ...(ev.usage?.cacheWriteTokens ? { cache_creation_input_tokens: ev.usage.cacheWriteTokens } : {}),
+        },
       });
     case "message_stop":
       return sse("message_stop", { type: "message_stop" });

@@ -59,13 +59,25 @@ function findEntryIndex(doc: YAML.Document, id: string): number {
   return seq.items.findIndex((it: any) => YAML.isMap(it) && it.get("id") === id);
 }
 
+function effectiveMaxTokens(m: ModelInfo): number {
+  const configured = m.maxTokens ?? 16384;
+  const thinking = m.capabilities?.thinking;
+  const isReasoning = Boolean(thinking?.switchable) || (thinking?.efforts?.length ?? 0) > 0;
+  if (!isReasoning) return configured;
+  // 推理模型的 reasoning token 和可见输出共享 max_tokens；给一个 64000 的
+  // 下限（不超过上下文窗口），避免 16000 被 reasoning 吃光后 finish_reason=length。
+  const window = Number(m.contextWindow);
+  const ceiling = Number.isFinite(window) && window > 0 ? window : 64000;
+  return Math.max(configured, Math.min(64000, ceiling));
+}
+
 function toDshModel(m: ModelInfo): Record<string, unknown> {
   const thinking = m.capabilities?.thinking;
   const out: Record<string, unknown> = {
     id: m.id,
     name: m.displayName ?? m.id,
     contextWindow: m.contextWindow ?? 128000,
-    maxTokens: m.maxTokens ?? 16384,
+    maxTokens: effectiveMaxTokens(m),
     input: m.capabilities?.vision ? ["text", "image"] : ["text"],
   };
   if (thinking?.switchable || (thinking?.efforts?.length ?? 0) > 0) {

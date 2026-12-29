@@ -96,6 +96,44 @@ describe("openai-chat adapter", () => {
     const stop = openaiChatAdapter.encodeStreamEvent({ type: "message_stop" }, c);
     expect(stop).toBe("data: [DONE]\n\n");
   });
+
+  it("includes usage in streaming finish chunk", () => {
+    const c: any = { path: "/v1/chat/completions", headers: {} };
+    openaiChatAdapter.encodeStreamEvent({ type: "message_start", id: "r1", model: "m1" }, c);
+    const out = openaiChatAdapter.encodeStreamEvent(
+      {
+        type: "message_delta",
+        stopReason: "end_turn",
+        usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 90 },
+      },
+      c,
+    );
+    expect(out).toContain('"finish_reason":"stop"');
+    const payload = JSON.parse(out!.replace(/^data: /, "").trim());
+    expect(payload.usage).toEqual({
+      prompt_tokens: 100,
+      completion_tokens: 5,
+      total_tokens: 105,
+      prompt_tokens_details: { cached_tokens: 90 },
+    });
+  });
+
+  it("encodes cached usage with OpenAI prompt_tokens semantics", () => {
+    const resp: IRResponse = {
+      id: "r1",
+      model: "m1",
+      content: [{ type: "text", text: "hi" }],
+      stopReason: "end_turn",
+      usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 90 },
+    };
+    const out: any = openaiChatAdapter.encodeResponse(resp, ctx);
+    expect(out.usage).toEqual({
+      prompt_tokens: 100,
+      completion_tokens: 5,
+      total_tokens: 105,
+      prompt_tokens_details: { cached_tokens: 90 },
+    });
+  });
 });
 
 describe("anthropic-messages adapter", () => {
@@ -236,5 +274,21 @@ describe("openai-responses adapter", () => {
       ctx,
     );
     expect(on.thinking).toEqual({ enabled: true, effort: "high" });
+  });
+
+  it("includes usage in streaming response.completed", () => {
+    const c: any = { path: "/v1/responses", headers: {} };
+    openaiResponsesAdapter.encodeStreamEvent({ type: "message_start", id: "r1", model: "gpt-x" }, c);
+    openaiResponsesAdapter.encodeStreamEvent(
+      {
+        type: "message_delta",
+        stopReason: "end_turn",
+        usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 90 },
+      },
+      c,
+    );
+    const out = openaiResponsesAdapter.encodeStreamEvent({ type: "message_stop" }, c);
+    expect(out).toContain('"input_tokens":100');
+    expect(out).toContain('"cached_tokens":90');
   });
 });
