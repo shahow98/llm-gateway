@@ -3,6 +3,7 @@
  *   POST /v1/responses
  */
 
+import { parseThinkingEffort } from "../core/ir.ts";
 import type { IREvent, IRMessage, IRRequest, IRResponse, IRTool } from "../core/ir.ts";
 import type { AdapterContext, ProtocolAdapter } from "../core/registry.ts";
 
@@ -98,7 +99,7 @@ function parseRequest(body: any): IRRequest {
     temperature: body.temperature,
     topP: body.top_p,
     stream: Boolean(body.stream),
-    thinking: body.reasoning?.effort ? { enabled: true, effort: body.reasoning.effort } : undefined,
+    thinking: parseThinkingEffort(body.reasoning?.effort),
   };
 }
 

@@ -66,6 +66,21 @@ describe("openai-chat adapter", () => {
     expect(out.usage.total_tokens).toBe(15);
   });
 
+  it("treats reasoning_effort off/none/disabled as thinking disabled", () => {
+    for (const effort of ["off", "none", "disabled", "OFF", " None "]) {
+      const ir = openaiChatAdapter.parseRequest(
+        { model: "m1", messages: [{ role: "user", content: "hi" }], reasoning_effort: effort },
+        ctx,
+      );
+      expect(ir.thinking).toBeUndefined();
+    }
+    const enabled = openaiChatAdapter.parseRequest(
+      { model: "m1", messages: [{ role: "user", content: "hi" }], reasoning_effort: "high" },
+      ctx,
+    );
+    expect(enabled.thinking).toEqual({ enabled: true, effort: "high" });
+  });
+
   it("encodes stream events", () => {
     const c: any = { path: "/v1/chat/completions", headers: {} };
     const start = openaiChatAdapter.encodeStreamEvent(
@@ -208,5 +223,18 @@ describe("openai-responses adapter", () => {
     expect(out.object).toBe("response");
     expect(out.output[0].content[0].text).toBe("hi");
     expect(out.status).toBe("completed");
+  });
+
+  it("treats reasoning.effort none as thinking disabled", () => {
+    const off = openaiResponsesAdapter.parseRequest(
+      { model: "gpt-x", input: "hi", reasoning: { effort: "none" } },
+      ctx,
+    );
+    expect(off.thinking).toBeUndefined();
+    const on = openaiResponsesAdapter.parseRequest(
+      { model: "gpt-x", input: "hi", reasoning: { effort: "high" } },
+      ctx,
+    );
+    expect(on.thinking).toEqual({ enabled: true, effort: "high" });
   });
 });

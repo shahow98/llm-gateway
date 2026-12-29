@@ -3,6 +3,7 @@
  *   POST /v1/chat/completions
  */
 
+import { parseThinkingEffort } from "../core/ir.ts";
 import type { IREvent, IRMessage, IRRequest, IRResponse, IRTool } from "../core/ir.ts";
 import type { AdapterContext, ProtocolAdapter } from "../core/registry.ts";
 
@@ -104,9 +105,7 @@ function parseRequest(body: any): IRRequest {
     topP: body.top_p,
     stop: typeof body.stop === "string" ? [body.stop] : body.stop,
     stream: Boolean(body.stream),
-    thinking: body.reasoning_effort
-      ? { enabled: true, effort: body.reasoning_effort }
-      : undefined,
+    thinking: parseThinkingEffort(body.reasoning_effort),
     responseFormat: body.response_format
       ? body.response_format.type === "json_object"
         ? { type: "json_object" }

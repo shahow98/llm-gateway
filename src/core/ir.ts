@@ -131,3 +131,21 @@ export interface ModelInfo {
   /** 原始字段透传 */
   raw?: unknown;
 }
+
+// =============================================================================
+// 辅助函数
+// =============================================================================
+
+const THINKING_OFF_VALUES = new Set(["off", "none", "disabled"]);
+
+/**
+ * 解析 OpenAI 风格的 reasoning_effort。
+ * off / none / disabled 表示关闭 thinking，返回 undefined；
+ * 其余非空字符串视为启用并保留原始 effort 值。
+ */
+export function parseThinkingEffort(effort: unknown): IRRequest["thinking"] {
+  if (typeof effort !== "string") return undefined;
+  const trimmed = effort.trim();
+  if (!trimmed || THINKING_OFF_VALUES.has(trimmed.toLowerCase())) return undefined;
+  return { enabled: true, effort: trimmed };
+}
