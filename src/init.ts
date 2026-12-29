@@ -101,7 +101,7 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
     );
 
     // 5. 逐个配置
-    const models = await collectAllModels(registry);
+    const models = await collectAllModels(registry, { includeAliases: false });
     for (let i = 0; i < harnesses.length; i++) {
       const h = harnesses[i];
       if (!picked.has(i + 1)) {

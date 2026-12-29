@@ -190,7 +190,7 @@ function ensureClaudeAliases(cfg: ProxyConfig, models: ModelInfo[]): ModelInfo[]
 /** 刷新所有已开启 harness 的模型列表（provider 模型变动时调用） */
 async function syncHarnesses(cfg: ProxyConfig, registry: Registry): Promise<void> {
   const baseUrl = `http://${cfg.host}:${cfg.port}`;
-  const models = await collectAllModels(registry);
+  const models = await collectAllModels(registry, { includeAliases: false });
   let aliasesChanged = false;
   for (const h of listHarnesses()) {
     const hc = cfg.harnesses[h.id];
@@ -302,7 +302,7 @@ async function pickHarnessModels(cfg: ProxyConfig, registry: Registry, idArg?: s
     }
 
     // 2. 拉模型列表（claude-code 需要 claude-* 别名）
-    let models = await collectAllModels(registry);
+    let models = await collectAllModels(registry, { includeAliases: false });
     if (id === "claude-code") {
       models = ensureClaudeAliases(cfg, models);
       registry.setAliases(cfg.aliases);
@@ -431,7 +431,7 @@ async function main() {
         );
         process.exit(1);
       }
-      let models = await collectAllModels(registry);
+      let models = await collectAllModels(registry, { includeAliases: false });
       if (id === "claude-code") {
         models = ensureClaudeAliases(cfg, models);
         registry.setAliases(cfg.aliases);

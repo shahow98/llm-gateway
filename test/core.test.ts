@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { Registry } from "../src/core/registry.ts";
 import { collectResponse } from "../src/core/pipeline.ts";
+import { collectAllModels } from "../src/core/models.ts";
 import type { IREvent, IRRequest, ModelInfo } from "../src/core/ir.ts";
 import type { Provider } from "../src/core/registry.ts";
 
@@ -47,6 +48,20 @@ describe("registry", () => {
     const r = new Registry();
     r.registerProvider(echoProvider);
     expect(await r.resolveProvider("nope")).toBeNull();
+  });
+});
+
+describe("collectAllModels", () => {
+  it("includes aliases by default and can exclude them", async () => {
+    const r = new Registry();
+    r.registerProvider(echoProvider);
+    r.setAliases({ "claude-echo-echo-1": "echo/echo-1" });
+
+    const withAliases = await collectAllModels(r);
+    expect(withAliases.map((m) => m.id)).toEqual(["echo/echo-1", "claude-echo-echo-1"]);
+
+    const withoutAliases = await collectAllModels(r, { includeAliases: false });
+    expect(withoutAliases.map((m) => m.id)).toEqual(["echo/echo-1"]);
   });
 });
 
