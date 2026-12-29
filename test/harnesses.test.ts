@@ -191,6 +191,7 @@ describe("dsh harness", () => {
     const llm = doc.find((e: any) => e.id === "llm-pi-ai");
     expect(llm.config.providers["llm-gateway"].baseURL).toBe("http://127.0.0.1:3456/v1");
     expect(llm.config.providers["llm-gateway"].api).toBe("openai-completions");
+    expect(llm.config.providers["llm-gateway"].headers).toEqual({ Authorization: "Bearer llm-gateway" });
     expect(llm.config.providers["llm-gateway"].models).toHaveLength(2);
     const def = doc.find((e: any) => e.id === "agent-default-model");
     expect(def.config.provider).toBe("llm-gateway");

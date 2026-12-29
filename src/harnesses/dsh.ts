@@ -161,6 +161,9 @@ export const dshHarness: HarnessAdapter = {
       displayName: "llm-gateway",
       api,
       baseURL,
+      // dsh 的 pi-ai 层要求路由有 API key 或 Authorization 头；
+      // llm-gateway 不校验密钥，这里用固定 Bearer 头满足客户端校验。
+      headers: { Authorization: "Bearer llm-gateway" },
       models: opts.models.map(toDshModel),
     };
     doc.setIn([llmIdx, "config", "providers", PROVIDER_KEY], doc.createNode(profileNode));
