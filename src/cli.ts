@@ -18,9 +18,7 @@
  */
 
 import { serve } from "@hono/node-server";
-import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   CONFIG_VERSION,
   ensurePluginDirs,
@@ -31,7 +29,7 @@ import {
   needsInit,
   type ProxyConfig,
 } from "./config.ts";
-import { Registry, loadPluginsFromDirs } from "./core/registry.ts";
+import { Registry, discoverPluginsInDir, loadPluginsFromDirs } from "./core/registry.ts";
 import { registerBuiltinAdapters } from "./core/builtin.ts";
 import { collectAllModels } from "./core/models.ts";
 import type { ModelInfo } from "./core/ir.ts";
@@ -89,23 +87,14 @@ async function buildRegistry() {
 async function scanPluginIds(cfg: ProxyConfig): Promise<{ adapters: string[]; providers: string[] }> {
   const adapters: string[] = [];
   const providers: string[] = [];
-  const scan = async (dirs: string[], out: string[]) => {
-    for (const dir of dirs) {
-      if (!fs.existsSync(dir)) continue;
-      for (const name of fs.readdirSync(dir)) {
-        if (!name.endsWith(".js") && !name.endsWith(".mjs")) continue;
-        try {
-          const mod = await import(pathToFileURL(path.join(dir, name)).href);
-          const obj = mod.default ?? mod.adapter ?? mod.provider;
-          if (obj && typeof obj.id === "string") out.push(obj.id);
-        } catch {
-          /* 跳过加载失败的插件 */
-        }
-      }
-    }
-  };
-  await scan(cfg.adapters.dirs, adapters);
-  await scan(cfg.providers.dirs, providers);
+  for (const dir of cfg.adapters.dirs) {
+    const { plugins } = await discoverPluginsInDir(dir);
+    for (const p of plugins) adapters.push(p.id);
+  }
+  for (const dir of cfg.providers.dirs) {
+    const { plugins } = await discoverPluginsInDir(dir);
+    for (const p of plugins) providers.push(p.id);
+  }
   return { adapters, providers };
 }
 
@@ -116,19 +105,9 @@ async function scanPluginDetails(
   const out: Array<{ id: string; kind: "providers" | "adapters"; file: string; enabled: boolean }> = [];
   const scan = async (dirs: string[], kind: "providers" | "adapters") => {
     for (const dir of dirs) {
-      if (!fs.existsSync(dir)) continue;
-      for (const name of fs.readdirSync(dir)) {
-        if (!name.endsWith(".js") && !name.endsWith(".mjs")) continue;
-        const file = path.join(dir, name);
-        try {
-          const mod = await import(pathToFileURL(file).href);
-          const obj = mod.default ?? mod.adapter ?? mod.provider;
-          if (obj && typeof obj.id === "string") {
-            out.push({ id: obj.id, kind, file, enabled: cfg[kind].enabled.includes(obj.id) });
-          }
-        } catch {
-          /* 跳过加载失败的插件 */
-        }
+      const { plugins } = await discoverPluginsInDir(dir);
+      for (const p of plugins) {
+        out.push({ id: p.id, kind, file: p.file, enabled: cfg[kind].enabled.includes(p.id) });
       }
     }
   };

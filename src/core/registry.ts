@@ -102,7 +102,155 @@ export class Registry {
   }
 }
 
-/** 扫描目录加载外部插件（.js/.mjs），失败不阻塞启动 */
+export interface DiscoveredPlugin {
+  file: string;
+  id: string;
+  obj: ProtocolAdapter | Provider;
+}
+
+function isPluginFile(name: string): boolean {
+  return name.endsWith(".js") || name.endsWith(".mjs");
+}
+
+function isFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isDir(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 解析文件夹插件的显式入口，优先级：
+ *   1. package.json 的 main / module / exports（字符串形式）
+ *   2. <文件夹名>.mjs / <文件夹名>.js（如 srdcloud/srdcloud.mjs）
+ *   3. index.mjs / index.js
+ */
+function resolveFolderEntry(folder: string): string | null {
+  const pkgFile = path.join(folder, "package.json");
+  if (isFile(pkgFile)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgFile, "utf8"));
+      const rel =
+        typeof pkg.main === "string"
+          ? pkg.main
+          : typeof pkg.module === "string"
+            ? pkg.module
+            : typeof pkg.exports === "string"
+              ? pkg.exports
+              : null;
+      if (rel) {
+        const full = path.resolve(folder, rel);
+        if (isFile(full)) return full;
+      }
+    } catch {
+      /* package.json 解析失败则继续尝试其他入口 */
+    }
+  }
+  const base = path.basename(folder);
+  for (const name of [`${base}.mjs`, `${base}.js`, "index.mjs", "index.js"]) {
+    const full = path.join(folder, name);
+    if (isFile(full)) return full;
+  }
+  return null;
+}
+
+async function importPlugin(
+  file: string,
+): Promise<{ obj?: ProtocolAdapter | Provider; error?: string }> {
+  try {
+    const mod = await import(pathToFileURL(file).href);
+    const obj = mod.default ?? mod.adapter ?? mod.provider;
+    if (!obj || typeof obj.id !== "string") return { error: `${file}: 缺少 id` };
+    return { obj: obj as ProtocolAdapter | Provider };
+  } catch (e) {
+    return { error: `${file}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/**
+ * 扫描一个插件根目录，支持两种布局：
+ *   - 单文件：<dir>/foo.mjs
+ *   - 文件夹：<dir>/foo/（入口解析见 resolveFolderEntry；无显式入口时
+ *     扫描文件夹顶层 .js/.mjs，取第一个导出带 id 的插件，辅助脚本静默跳过）
+ */
+export async function discoverPluginsInDir(
+  dir: string,
+): Promise<{ plugins: DiscoveredPlugin[]; errors: string[] }> {
+  const plugins: DiscoveredPlugin[] = [];
+  const errors: string[] = [];
+  if (!isDir(dir)) return { plugins, errors };
+
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(dir).sort();
+  } catch {
+    return { plugins, errors };
+  }
+
+  for (const name of entries) {
+    const full = path.join(dir, name);
+
+    if (isFile(full)) {
+      if (!isPluginFile(name)) continue;
+      const { obj, error } = await importPlugin(full);
+      if (error) errors.push(error);
+      else plugins.push({ file: full, id: obj!.id, obj: obj! });
+      continue;
+    }
+
+    if (!isDir(full)) continue;
+
+    const explicit = resolveFolderEntry(full);
+    if (explicit) {
+      const { obj, error } = await importPlugin(explicit);
+      if (error) errors.push(error);
+      else plugins.push({ file: explicit, id: obj!.id, obj: obj! });
+      continue;
+    }
+
+    // 无显式入口：逐个尝试顶层文件，取第一个有效插件
+    let found = false;
+    const folderErrors: string[] = [];
+    let files: string[] = [];
+    try {
+      files = fs.readdirSync(full).sort();
+    } catch {
+      /* ignore */
+    }
+    for (const fname of files) {
+      if (!isPluginFile(fname)) continue;
+      const ffull = path.join(full, fname);
+      if (!isFile(ffull)) continue;
+      const { obj, error } = await importPlugin(ffull);
+      if (obj) {
+        plugins.push({ file: ffull, id: obj.id, obj });
+        found = true;
+        break;
+      }
+      // 辅助脚本（无 id）静默跳过；导入报错先记下，若最终没找到插件再上报
+      if (error && !error.endsWith(": 缺少 id")) folderErrors.push(error);
+    }
+    if (!found) {
+      errors.push(
+        `${full}: 未找到插件入口（需要 index.mjs/index.js、package.json main，或导出带 id 的 .mjs/.js）`,
+      );
+      errors.push(...folderErrors);
+    }
+  }
+
+  return { plugins, errors };
+}
+
+/** 扫描目录加载外部插件（.js/.mjs 或文件夹），失败不阻塞启动 */
 export async function loadPluginsFromDirs(
   registry: Registry,
   adapterDirs: string[],
@@ -114,34 +262,17 @@ export async function loadPluginsFromDirs(
   const errors: string[] = [];
 
   const scan = async (dir: string, kind: "adapter" | "provider") => {
-    if (!fs.existsSync(dir)) return;
-    let entries: string[];
-    try {
-      entries = fs.readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of entries) {
-      if (!name.endsWith(".js") && !name.endsWith(".mjs")) continue;
-      const full = path.join(dir, name);
-      try {
-        const mod = await import(pathToFileURL(full).href);
-        const obj = mod.default ?? mod.adapter ?? mod.provider;
-        if (!obj || typeof obj.id !== "string") {
-          errors.push(`${full}: 缺少 id`);
-          continue;
-        }
-        if (kind === "adapter") {
-          if (!enabledAdapters.includes(obj.id)) continue;
-          registry.registerAdapter(obj as ProtocolAdapter);
-        } else {
-          if (!enabledProviders.includes(obj.id)) continue;
-          registry.registerProvider(obj as Provider);
-        }
-        loaded.push(`${kind}:${obj.id}`);
-      } catch (e) {
-        errors.push(`${full}: ${e instanceof Error ? e.message : String(e)}`);
+    const { plugins, errors: errs } = await discoverPluginsInDir(dir);
+    errors.push(...errs);
+    for (const p of plugins) {
+      if (kind === "adapter") {
+        if (!enabledAdapters.includes(p.id)) continue;
+        registry.registerAdapter(p.obj as ProtocolAdapter);
+      } else {
+        if (!enabledProviders.includes(p.id)) continue;
+        registry.registerProvider(p.obj as Provider);
       }
+      loaded.push(`${kind}:${p.id}`);
     }
   };
 

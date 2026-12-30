@@ -47,8 +47,8 @@ llm-gateway models                        列出模型
 ~/.llm-gateway/
 ├── config.json        服务配置
 ├── models.json        模型列表缓存
-├── adapters/          外部协议 adapter 插件（*.js / *.mjs）
-└── providers/         外部 provider 插件（*.js / *.mjs）
+├── adapters/          外部协议 adapter 插件（*.js / *.mjs 或文件夹）
+└── providers/         外部 provider 插件（*.js / *.mjs 或文件夹）
 ```
 
 `config.json`：
@@ -161,8 +161,23 @@ llm-gateway harness sync                  # 重新拉模型并刷新所有已开
 
 ```
 ~/.llm-gateway/
-├── adapters/     # 自定义入站协议插件（*.mjs）
-└── providers/    # 自定义上游 provider 插件（*.mjs）
+├── adapters/     # 自定义入站协议插件（*.mjs 或文件夹）
+└── providers/    # 自定义上游 provider 插件（*.mjs 或文件夹）
+```
+
+插件既可以是单个文件（`providers/foo.mjs`），也可以是一个文件夹（`providers/foo/`），方便把 provider 和它的登录脚本、辅助模块一起分发。文件夹入口按以下顺序解析：
+
+1. `package.json` 的 `main` / `module` / `exports`（字符串形式）
+2. `<文件夹名>.mjs` / `<文件夹名>.js`（如 `providers/srdcloud/srdcloud.mjs`）
+3. `index.mjs` / `index.js`
+4. 都没有时，扫描文件夹顶层 `.js` / `.mjs`，取第一个导出带 `id` 的插件；没有 `id` 的辅助脚本会被静默跳过
+
+例如：
+
+```
+~/.llm-gateway/providers/srdcloud/
+├── srdcloud.mjs         # 入口（导出 id: "srdcloud"）
+└── srdcloud-login.mjs   # 登录脚本，不会被当作插件加载
 ```
 
 并复制示例插件（**默认不启用**）：

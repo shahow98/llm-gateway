@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { Registry } from "../src/core/registry.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Registry, discoverPluginsInDir, loadPluginsFromDirs } from "../src/core/registry.ts";
 import { collectResponse } from "../src/core/pipeline.ts";
 import { collectAllModels } from "../src/core/models.ts";
 import type { IREvent, IRRequest, ModelInfo } from "../src/core/ir.ts";
@@ -80,5 +83,100 @@ describe("collectResponse", () => {
     expect(resp.content[0]).toEqual({ type: "text", text: "echo:hi" });
     expect(resp.stopReason).toBe("end_turn");
     expect(resp.usage.outputTokens).toBe(2);
+  });
+});
+
+describe("plugin discovery", () => {
+  const pluginSource = (id: string) =>
+    `export default { id: ${JSON.stringify(id)}, async listModels() { return []; }, async *chat() {} };\n`;
+
+  function makeTempDir(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), "llm-gateway-plugins-"));
+  }
+
+  it("discovers flat files and folder plugins with explicit entries", async () => {
+    const root = makeTempDir();
+    try {
+      fs.writeFileSync(path.join(root, "flat.mjs"), pluginSource("flat"));
+
+      // <folder>/<folder>.mjs 入口；同目录辅助脚本不应被导入
+      const srd = path.join(root, "srdcloud");
+      fs.mkdirSync(srd);
+      fs.writeFileSync(path.join(srd, "srdcloud.mjs"), pluginSource("srdcloud"));
+      fs.writeFileSync(
+        path.join(srd, "srdcloud-login.mjs"),
+        `throw new Error("helper must not be imported");\n`,
+      );
+
+      // index.mjs 入口
+      const idx = path.join(root, "with-index");
+      fs.mkdirSync(idx);
+      fs.writeFileSync(path.join(idx, "index.mjs"), pluginSource("with-index"));
+
+      // package.json main 入口
+      const pkg = path.join(root, "with-pkg");
+      fs.mkdirSync(pkg);
+      fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ main: "lib/entry.mjs" }));
+      fs.mkdirSync(path.join(pkg, "lib"));
+      fs.writeFileSync(path.join(pkg, "lib", "entry.mjs"), pluginSource("with-pkg"));
+
+      const { plugins, errors } = await discoverPluginsInDir(root);
+      expect(errors).toEqual([]);
+      expect(plugins.map((p) => p.id).sort()).toEqual(["flat", "srdcloud", "with-index", "with-pkg"]);
+      expect(plugins.find((p) => p.id === "srdcloud")?.file).toBe(path.join(srd, "srdcloud.mjs"));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to scanning folder files and skips helpers without id", async () => {
+    const root = makeTempDir();
+    try {
+      const dir = path.join(root, "custom");
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, "helper.mjs"), `export const helper = 1;\n`);
+      fs.writeFileSync(path.join(dir, "provider.mjs"), pluginSource("custom"));
+
+      const { plugins, errors } = await discoverPluginsInDir(root);
+      expect(errors).toEqual([]);
+      expect(plugins.map((p) => p.id)).toEqual(["custom"]);
+      expect(plugins[0].file).toBe(path.join(dir, "provider.mjs"));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports an error for a folder with no plugin entry", async () => {
+    const root = makeTempDir();
+    try {
+      const dir = path.join(root, "empty");
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, "helper.mjs"), `export const helper = 1;\n`);
+
+      const { plugins, errors } = await discoverPluginsInDir(root);
+      expect(plugins).toEqual([]);
+      expect(errors.length).toBe(1);
+      expect(errors[0]).toContain("未找到插件入口");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("loadPluginsFromDirs registers enabled folder plugins", async () => {
+    const root = makeTempDir();
+    try {
+      const dir = path.join(root, "srdcloud");
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, "srdcloud.mjs"), pluginSource("srdcloud"));
+      fs.writeFileSync(path.join(dir, "srdcloud-login.mjs"), `export const noop = true;\n`);
+
+      const registry = new Registry();
+      const { loaded, errors } = await loadPluginsFromDirs(registry, [], [root], [], ["srdcloud"]);
+      expect(errors).toEqual([]);
+      expect(loaded).toEqual(["provider:srdcloud"]);
+      expect(registry.getProvider("srdcloud")?.id).toBe("srdcloud");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
