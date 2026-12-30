@@ -180,3 +180,97 @@ describe("plugin discovery", () => {
     }
   });
 });
+
+describe("ensureProviderAuth", () => {
+  function makeProvider(id: string, auth?: Provider["auth"]): Provider {
+    return {
+      id,
+      async listModels() {
+        return [];
+      },
+      async *chat() {},
+      ...(auth ? { auth } : {}),
+    };
+  }
+
+  it("skips providers that are already authenticated", async () => {
+    const r = new Registry();
+    let loginCalls = 0;
+    let confirmCalls = 0;
+    r.registerProvider(
+      makeProvider("ok", {
+        status: () => ({ authenticated: true }),
+        login: async () => {
+          loginCalls++;
+        },
+      }),
+    );
+    const { ensureProviderAuth } = await import("../src/core/auth.ts");
+    const res = await ensureProviderAuth(r, {
+      interactive: true,
+      confirm: async () => {
+        confirmCalls++;
+        return true;
+      },
+    });
+    expect(res).toEqual([{ id: "ok", authenticated: true }]);
+    expect(loginCalls).toBe(0);
+    expect(confirmCalls).toBe(0);
+  });
+
+  it("prompts and logs in when unauthenticated", async () => {
+    const r = new Registry();
+    let authenticated = false;
+    let loginCalls = 0;
+    let loginOpts: unknown;
+    r.registerProvider(
+      makeProvider("needs-login", {
+        status: () => ({ authenticated, message: "no credentials" }),
+        login: async (opts) => {
+          loginCalls++;
+          loginOpts = opts;
+          authenticated = true;
+        },
+      }),
+    );
+    const { ensureProviderAuth } = await import("../src/core/auth.ts");
+    const res = await ensureProviderAuth(r, {
+      interactive: true,
+      confirm: async () => true,
+      stdinPaste: false,
+    });
+    expect(loginCalls).toBe(1);
+    expect(loginOpts).toEqual({ stdinPaste: false });
+    expect(res).toEqual([{ id: "needs-login", authenticated: true, loggedIn: true }]);
+  });
+
+  it("does not log in when user declines or non-interactive", async () => {
+    const r = new Registry();
+    let loginCalls = 0;
+    r.registerProvider(
+      makeProvider("needs-login", {
+        status: () => ({ authenticated: false }),
+        login: async () => {
+          loginCalls++;
+        },
+      }),
+    );
+    const { ensureProviderAuth } = await import("../src/core/auth.ts");
+    const declined = await ensureProviderAuth(r, {
+      interactive: true,
+      confirm: async () => false,
+    });
+    expect(declined).toEqual([{ id: "needs-login", authenticated: false }]);
+    const nonInteractive = await ensureProviderAuth(r, { interactive: false });
+    expect(nonInteractive).toEqual([{ id: "needs-login", authenticated: false }]);
+    expect(loginCalls).toBe(0);
+  });
+
+  it("ignores providers without auth hook", async () => {
+    const r = new Registry();
+    r.registerProvider(makeProvider("plain"));
+    const { ensureProviderAuth } = await import("../src/core/auth.ts");
+    const res = await ensureProviderAuth(r, { interactive: true, confirm: async () => true });
+    expect(res).toEqual([]);
+  });
+});

@@ -30,6 +30,7 @@ import {
   type ProxyConfig,
 } from "./config.ts";
 import { Registry, discoverPluginsInDir, loadPluginsFromDirs } from "./core/registry.ts";
+import { ensureProviderAuth } from "./core/auth.ts";
 import { registerBuiltinAdapters } from "./core/builtin.ts";
 import { collectAllModels } from "./core/models.ts";
 import type { ModelInfo } from "./core/ir.ts";
@@ -166,10 +167,27 @@ function ensureClaudeAliases(cfg: ProxyConfig, models: ModelInfo[]): ModelInfo[]
   return out;
 }
 
+/** 交互式确认（默认 yes） */
+async function confirmInteractive(question: string): Promise<boolean> {
+  const { createPrompter } = await import("./prompt.ts");
+  const rl = createPrompter();
+  try {
+    const ans = (await rl.ask(`${question} (y/n) [y]: `)).trim().toLowerCase();
+    return ans === "" || ans === "y" || ans === "yes";
+  } finally {
+    rl.close();
+  }
+}
+
 /** 刷新所有已开启 harness 的模型列表（provider 模型变动时调用） */
 async function syncHarnesses(cfg: ProxyConfig, registry: Registry): Promise<void> {
   const baseUrl = `http://${cfg.host}:${cfg.port}`;
   const models = await collectAllModels(registry, { includeAliases: false });
+  if (models.length === 0) {
+    console.warn(t("models.none"));
+    return;
+  }
+  console.log(t("models.fetched", { count: models.length }));
   let aliasesChanged = false;
   for (const h of listHarnesses()) {
     const hc = cfg.harnesses[h.id];
@@ -562,6 +580,14 @@ async function main() {
           console.log(t(sub === "enable" ? "plugins.enabled" : "plugins.disabled", { id: pid, kind }));
         }
         saveConfig(cfg);
+        if (sub === "enable" && picked.some((pid) => details.find((d) => d.id === pid)?.kind === "providers")) {
+          const { registry: enabledRegistry } = await buildRegistry();
+          await ensureProviderAuth(enabledRegistry, {
+            interactive: Boolean(process.stdin.isTTY),
+            confirm: confirmInteractive,
+            stdinPaste: true,
+          });
+        }
         return;
       }
       // 扫描目录找到插件 id（不依赖 enabled 列表）
@@ -580,6 +606,14 @@ async function main() {
         if (!list.includes(id)) list.push(id);
         saveConfig(cfg);
         console.log(t("plugins.enabled", { id, kind }));
+        if (kind === "providers") {
+          const { registry: enabledRegistry } = await buildRegistry();
+          await ensureProviderAuth(enabledRegistry, {
+            interactive: Boolean(process.stdin.isTTY),
+            confirm: confirmInteractive,
+            stdinPaste: true,
+          });
+        }
       } else {
         cfg[kind].enabled = list.filter((x) => x !== id);
         saveConfig(cfg);
@@ -592,8 +626,37 @@ async function main() {
     process.exit(1);
   }
 
+  if (cmd === "login") {
+    const { registry } = await buildRegistry();
+    const id = rest[0];
+    if (id) {
+      const p = registry.getProvider(id);
+      if (!p) {
+        console.error(t("auth.providerNotFound", { id }));
+        process.exit(1);
+      }
+      if (!p.auth?.login) {
+        console.error(t("auth.noLoginFlow", { id }));
+        process.exit(1);
+      }
+      await p.auth.login({ stdinPaste: true });
+      return;
+    }
+    await ensureProviderAuth(registry, {
+      interactive: true,
+      confirm: confirmInteractive,
+      stdinPaste: true,
+    });
+    return;
+  }
+
   if (cmd === "models") {
     const { registry } = await buildRegistry();
+    await ensureProviderAuth(registry, {
+      interactive: Boolean(process.stdin.isTTY),
+      confirm: confirmInteractive,
+      stdinPaste: true,
+    });
     for (const p of registry.listProviders()) {
       try {
         const models = await p.listModels();
@@ -620,6 +683,14 @@ async function main() {
       const { registry } = await buildRegistry();
       console.log(`\n${t("serve.initPrompt")}`);
       await runInit(registry);
+    } else {
+      // 后台进程无法交互：在前台先完成 provider 鉴权
+      const { registry } = await buildRegistry();
+      await ensureProviderAuth(registry, {
+        interactive: Boolean(process.stdin.isTTY),
+        confirm: confirmInteractive,
+        stdinPaste: true,
+      });
     }
     const res = await startDaemon({ host, port });
     if (!res.ok) {
@@ -679,15 +750,20 @@ async function main() {
       console.log(`\n${t("serve.initPrompt")}`);
       await runInit(registry);
       const reloaded = loadConfig();
-      cfg.port = reloaded.port;
-      cfg.host = reloaded.host;
+      Object.assign(cfg, reloaded);
       setLang(reloaded.language);
     } else {
       // 确保插件目录存在（即使为空）
       ensurePluginDirs();
+      // 检查 provider 鉴权（交互式提示登录）
+      await ensureProviderAuth(registry, {
+        interactive: Boolean(process.stdin.isTTY),
+        confirm: confirmInteractive,
+        stdinPaste: true,
+      });
     }
 
-    // 启动时同步已开启的 harness（模型可能已变动）
+    // 启动时拉取最新模型并同步已开启的 harness（模型可能已变动）
     await syncHarnesses(cfg, registry);
 
     const app = createApp(registry);

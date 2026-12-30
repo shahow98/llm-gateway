@@ -69,6 +69,17 @@ const MESSAGES: Record<Lang, Record<string, string>> = {
     "config.file": "Config file: {path}",
 
     "models.fetchFailed": "[{id}] Failed to fetch models: {error}",
+    "models.fetched": "✓ Fetched {count} models",
+    "models.none": "⚠ No models available. Check provider configuration / authentication.",
+
+    "auth.loginPrompt": "Provider \"{id}\" is not logged in{reason}. Log in now?",
+    "auth.loginSuccess": "✓ Provider \"{id}\" logged in",
+    "auth.loginFailed": "✗ Provider \"{id}\" login failed: {error}",
+    "auth.loginSkipped": "⚠ Skipped login for provider \"{id}\"",
+    "auth.notAuthenticated": "⚠ Provider \"{id}\" is not logged in{reason}. Run `llm-gateway login {id}` to log in.",
+    "auth.notAuthenticatedNoLogin": "⚠ Provider \"{id}\" is not logged in{reason} and does not provide a login flow.",
+    "auth.providerNotFound": "Provider \"{id}\" not found or not enabled",
+    "auth.noLoginFlow": "Provider \"{id}\" does not provide a login flow",
 
     "plugins.usage": "Usage: llm-gateway plugins [list|enable [id]|disable [id]]",
     "plugins.usageEnable": "Usage: llm-gateway plugins enable <id>",
@@ -123,6 +134,7 @@ Usage:
   llm-gateway harness models [id]                      Pick model slots interactively
   llm-gateway config [get|set k v]                     View/modify config
   llm-gateway plugins [list|enable [id]|disable [id]]  List/enable/disable plugins (interactive if no id)
+  llm-gateway login [provider]                         Log in to a provider (interactive if no id)
   llm-gateway models                                   List models
 
 Supported harnesses: {harnesses}
@@ -191,6 +203,17 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
     "config.file": "配置文件: {path}",
 
     "models.fetchFailed": "[{id}] 获取模型失败: {error}",
+    "models.fetched": "✓ 已获取 {count} 个模型",
+    "models.none": "⚠ 没有可用模型，请检查 provider 配置或鉴权。",
+
+    "auth.loginPrompt": "提供商 \"{id}\" 尚未登录{reason}。现在登录？",
+    "auth.loginSuccess": "✓ 提供商 \"{id}\" 登录成功",
+    "auth.loginFailed": "✗ 提供商 \"{id}\" 登录失败: {error}",
+    "auth.loginSkipped": "⚠ 已跳过提供商 \"{id}\" 的登录",
+    "auth.notAuthenticated": "⚠ 提供商 \"{id}\" 尚未登录{reason}。运行 `llm-gateway login {id}` 登录。",
+    "auth.notAuthenticatedNoLogin": "⚠ 提供商 \"{id}\" 尚未登录{reason}，且未提供登录流程。",
+    "auth.providerNotFound": "未找到提供商 \"{id}\" 或未启用",
+    "auth.noLoginFlow": "提供商 \"{id}\" 未提供登录流程",
 
     "plugins.usage": "用法: llm-gateway plugins [list|enable [id]|disable [id]]",
     "plugins.usageEnable": "用法: llm-gateway plugins enable <id>",
@@ -245,6 +268,7 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
   llm-gateway harness models [id]                      交互式选择模型槽位
   llm-gateway config [get|set k v]                     查看/修改配置
   llm-gateway plugins [list|enable [id]|disable [id]]  列出/启用/禁用插件（无 id 时交互选择）
+  llm-gateway login [provider]                         登录提供商（无 id 时交互选择）
   llm-gateway models                                   列出模型
 
 支持的 harness: {harnesses}

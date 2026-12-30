@@ -21,6 +21,7 @@ import {
 } from "./config.ts";
 import { listHarnesses } from "./harnesses/index.ts";
 import { collectAllModels } from "./core/models.ts";
+import { ensureProviderAuth } from "./core/auth.ts";
 import type { Registry } from "./core/registry.ts";
 import { setLang, t, type Lang } from "./i18n.ts";
 
@@ -77,6 +78,13 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
       console.log(t("init.examplesHint"));
     }
 
+    // 3.5 检查 provider 鉴权（有 provider 时引导登录）
+    await ensureProviderAuth(registry, {
+      interactive: true,
+      confirm: (q) => askYesNo(rl, q, true),
+      stdinPaste: false,
+    });
+
     // 4. 选择 harness
     console.log(`\n${t("init.harnesses")}`);
     const harnesses = listHarnesses();
@@ -102,6 +110,8 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
 
     // 5. 逐个配置
     const models = await collectAllModels(registry, { includeAliases: false });
+    if (models.length === 0) console.warn(t("models.none"));
+    else console.log(t("models.fetched", { count: models.length }));
     for (let i = 0; i < harnesses.length; i++) {
       const h = harnesses[i];
       if (!picked.has(i + 1)) {

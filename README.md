@@ -26,6 +26,7 @@ llm-gateway restart [--port N] [--host H] 重启后台服务
 llm-gateway status                        查看后台服务状态
 llm-gateway config [get|set k v]          查看/修改配置
 llm-gateway plugins                       列出已加载插件
+llm-gateway login [provider]              登录提供商（无 id 时交互选择）
 llm-gateway models                        列出模型
 ```
 
@@ -100,6 +101,31 @@ export default {
   },
 };
 ```
+
+### 提供商鉴权（可选）
+
+provider 可以导出 `auth` 字段，让 gateway 在启动、`init`、`plugins enable`、`models` 时自动检查登录状态并引导登录：
+
+```js
+export default {
+  id: "my-provider",
+  async listModels() { /* ... */ },
+  async *chat(req, opts) { /* ... */ },
+  auth: {
+    // 本地检查凭证是否可用（不要发网络请求）
+    status() {
+      return { authenticated: true }; // 或 { authenticated: false, message: "not logged in" }
+    },
+    // 交互式登录流程（如打开浏览器 OAuth）；可选
+    async login(opts) { /* opts.stdinPaste === false 时不要监听 stdin */ },
+  },
+};
+```
+
+- 启动 `serve` / `start` 时：未登录会询问是否立即登录（交互终端），登录后自动拉取最新模型并同步到已开启的 harness
+- 非交互环境（后台进程、管道）：只打印提示，不阻塞启动
+- 手动登录：`llm-gateway login <provider>`
+- 模型列表为空时不会覆盖 harness 中已有的模型配置
 
 ## 编写自己的 adapter 插件
 

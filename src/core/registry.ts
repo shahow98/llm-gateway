@@ -30,12 +30,27 @@ export interface ProtocolAdapter {
   streamHeaders?(): Record<string, string>;
 }
 
+export interface ProviderAuthStatus {
+  authenticated: boolean;
+  /** 未登录时的原因/提示 */
+  message?: string;
+}
+
+export interface ProviderAuth {
+  /** 检查凭证是否可用（本地检查即可，不要发起网络请求） */
+  status(): Promise<ProviderAuthStatus> | ProviderAuthStatus;
+  /** 执行登录流程（交互式，如打开浏览器）；未实现则只能手动处理 */
+  login?(opts?: { stdinPaste?: boolean }): Promise<void>;
+}
+
 export interface Provider {
   id: string;
   /** 模型列表 */
   listModels(): Promise<ModelInfo[]>;
   /** 发起对话，返回 IR 事件流（流式/非流式统一走事件流，非流式由 pipeline 聚合） */
   chat(req: IRRequest, opts: { signal?: AbortSignal }): AsyncIterable<IREvent>;
+  /** 可选：提供商鉴权（登录状态检查 + 登录流程） */
+  auth?: ProviderAuth;
 }
 
 export class Registry {
