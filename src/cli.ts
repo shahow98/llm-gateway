@@ -26,11 +26,13 @@ import {
   saveConfig,
   getDataDir,
   getConfigFile,
+  getVersion,
   needsInit,
   type ProxyConfig,
 } from "./config.ts";
 import { Registry, discoverPluginsInDir, loadPluginsFromDirs } from "./core/registry.ts";
 import { ensureProviderAuth } from "./core/auth.ts";
+import { initLogging } from "./core/logger.ts";
 import { registerBuiltinAdapters } from "./core/builtin.ts";
 import { collectAllModels } from "./core/models.ts";
 import type { ModelInfo } from "./core/ir.ts";
@@ -339,6 +341,10 @@ async function pickHarnessModels(cfg: ProxyConfig, registry: Registry, idArg?: s
 
 async function main() {
   const { cmd, flags, rest } = parseArgs(process.argv.slice(2));
+  if (cmd === "version" || cmd === "--version" || cmd === "-v") {
+    console.log(`llm-gateway ${getVersion()}`);
+    return;
+  }
   // 先按配置设置语言（init 内部会重新选择）
   setLang(loadConfig().language);
 
@@ -520,6 +526,22 @@ async function main() {
       else if (key === "adapters.enabled") cfg.adapters.enabled = value.split(",").filter(Boolean);
       else if (key === "providers.dirs") cfg.providers.dirs = value.split(",").filter(Boolean);
       else if (key === "adapters.dirs") cfg.adapters.dirs = value.split(",").filter(Boolean);
+      else if (key === "logging.level") {
+        if (value !== "debug" && value !== "info" && value !== "warn" && value !== "error") {
+          console.error(t("config.invalidValue", { key, value, expected: "debug|info|warn|error" }));
+          process.exit(1);
+        }
+        cfg.logging.level = value;
+      } else if (key === "logging.retentionDays") {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < 0) {
+          console.error(
+            t("config.invalidValue", { key, value, expected: "non-negative integer (0 = keep forever)" }),
+          );
+          process.exit(1);
+        }
+        cfg.logging.retentionDays = n;
+      }
       else if (key.startsWith("harnesses.") && key.includes(".models.")) {
         // harnesses.<id>.models.<slot> = <model id>
         const [, hid, , slot] = key.split(".");
@@ -739,6 +761,7 @@ async function main() {
   }
 
   if (cmd === "serve") {
+    initLogging(loadConfig(), { file: true });
     const { cfg, registry, loaded, errors } = await buildRegistry();
     if (flags.port) cfg.port = Number(flags.port);
     if (flags.host) cfg.host = String(flags.host);
@@ -752,6 +775,7 @@ async function main() {
       const reloaded = loadConfig();
       Object.assign(cfg, reloaded);
       setLang(reloaded.language);
+      initLogging(reloaded, { file: true });
     } else {
       // 确保插件目录存在（即使为空）
       ensurePluginDirs();

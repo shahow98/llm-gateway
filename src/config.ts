@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** 当前配置结构版本；升级涉及配置变更时递增，触发 init 引导 */
 export const CONFIG_VERSION = 2;
@@ -32,12 +33,23 @@ export interface HarnessConfig {
   models?: Record<string, string>;
 }
 
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+export interface LoggingConfig {
+  /** 日志等级：debug | info | warn | error */
+  level: LogLevel;
+  /** 日志保留天数；0 表示永久保留 */
+  retentionDays: number;
+}
+
 export interface ProxyConfig {
   configVersion: number;
   host: string;
   port: number;
   /** CLI 语言：en（默认）| zh */
   language: "en" | "zh";
+  /** 日志配置 */
+  logging: LoggingConfig;
   /** 启用的协议 adapter 插件 id（内置 + 外部） */
   adapters: {
     enabled: string[];
@@ -59,6 +71,10 @@ export const DEFAULT_CONFIG: ProxyConfig = {
   host: "127.0.0.1",
   port: 3456,
   language: "en",
+  logging: {
+    level: "info",
+    retentionDays: 7,
+  },
   adapters: {
     enabled: ["openai-chat", "openai-responses", "anthropic-messages"],
     dirs: [],
@@ -95,6 +111,23 @@ export function getAdaptersDir(): string {
 }
 export function getProvidersDir(): string {
   return path.join(getDataDir(), "providers");
+}
+export function getLogsDir(): string {
+  return path.join(getDataDir(), "logs");
+}
+export function getErrorDumpsDir(): string {
+  return path.join(getLogsDir(), "errors");
+}
+
+/** 当前 gateway 版本号（读取 package.json） */
+export function getVersion(): string {
+  try {
+    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    return typeof pkg.version === "string" ? pkg.version : "unknown";
+  } catch {
+    return "unknown";
+  }
 }
 
 export function expandHome(p: string): string {
@@ -134,11 +167,22 @@ export function loadConfig(): ProxyConfig {
       };
     }
   }
+  const rawLevel = raw.logging?.level;
+  const level: LogLevel =
+    rawLevel === "debug" || rawLevel === "info" || rawLevel === "warn" || rawLevel === "error"
+      ? rawLevel
+      : DEFAULT_CONFIG.logging.level;
+  const rawRetention = Number(raw.logging?.retentionDays);
+  const retentionDays =
+    Number.isFinite(rawRetention) && rawRetention >= 0
+      ? Math.floor(rawRetention)
+      : DEFAULT_CONFIG.logging.retentionDays;
   return {
     configVersion: Number(raw.configVersion) || 1,
     host: process.env.LLM_GATEWAY_HOST || raw.host || DEFAULT_CONFIG.host,
     port: Number(process.env.LLM_GATEWAY_PORT || raw.port || DEFAULT_CONFIG.port),
     language: raw.language === "zh" ? "zh" : "en",
+    logging: { level, retentionDays },
     adapters: {
       enabled: Array.isArray(raw.adapters?.enabled)
         ? raw.adapters.enabled

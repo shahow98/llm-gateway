@@ -12,6 +12,7 @@
 import { Hono } from "hono";
 import { collectResponse, runPipeline } from "./core/pipeline.ts";
 import { collectAllModels } from "./core/models.ts";
+import { logger, writeErrorDump } from "./core/logger.ts";
 import type { Registry } from "./core/registry.ts";
 import type { ModelInfo } from "./core/ir.ts";
 
@@ -57,10 +58,28 @@ export function createApp(registry: Registry): Hono {
       return c.json({ error: { message: `No adapter for ${method} ${path}`, type: "not_found" } }, 404);
     }
 
+    const headers: Record<string, string> = {};
+    c.req.raw.headers.forEach((v, k) => (headers[k] = v));
+
+    let rawBody = "";
+    try {
+      rawBody = await c.req.text();
+    } catch {
+      rawBody = "";
+    }
     let body: unknown;
     try {
-      body = await c.req.json();
+      body = JSON.parse(rawBody);
     } catch {
+      const dump = writeErrorDump({
+        method,
+        path,
+        headers,
+        body: rawBody,
+        error: new Error("Invalid JSON body"),
+        status: 400,
+      });
+      logger.warn(`Invalid JSON body: ${method} ${path}${dump ? ` (dump: ${dump})` : ""}`);
       return c.json({ error: { message: "Invalid JSON body", type: "invalid_request_error" } }, 400);
     }
 
@@ -68,33 +87,93 @@ export function createApp(registry: Registry): Hono {
     const model = (body as any)?.model ?? "(unknown)";
     const thinking = (body as any)?.thinking;
     const thinkingTag = thinking ? ` thinking=${thinking.type}${thinking.budget_tokens ? `(${thinking.budget_tokens})` : ""}` : "";
-    console.log(`[${new Date().toISOString()}] ${method} ${path} model=${model}${thinkingTag}`);
+    logger.info(`${method} ${path} model=${model}${thinkingTag}`);
+    const startedAt = Date.now();
 
-    const headers: Record<string, string> = {};
-    c.req.raw.headers.forEach((v, k) => (headers[k] = v));
     const ctx = { path, headers } as any;
 
     try {
       const result = await runPipeline(registry, adapter, body, ctx, c.req.raw.signal);
 
       if (!result.request.stream) {
-        const resp = await collectResponse(result.events, result.modelId);
-        return c.json(adapter.encodeResponse(resp, ctx));
+        try {
+          const resp = await collectResponse(result.events, result.modelId);
+          logger.debug(`${method} ${path} model=${model} completed in ${Date.now() - startedAt}ms`);
+          return c.json(adapter.encodeResponse(resp, ctx));
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          const dump = writeErrorDump({
+            method,
+            path,
+            model,
+            provider: result.provider.id,
+            modelId: result.modelId,
+            status: 500,
+            headers,
+            body,
+            error: e,
+          });
+          logger.error(
+            `Request failed: ${method} ${path} model=${model} provider=${result.provider.id}: ${msg}${dump ? ` (dump: ${dump})` : ""}`,
+          );
+          return c.json({ error: { message: msg, type: "gateway_error" } }, 500);
+        }
       }
 
       // 流式：把 IR 事件编码为客户端 SSE
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
         async start(controller) {
+          let partial = "";
+          const appendPartial = (text: string) => {
+            if (partial.length < 200_000) partial += text.slice(0, 200_000 - partial.length);
+          };
           try {
             for await (const ev of result.events) {
+              if (ev.type === "error") {
+                const dump = writeErrorDump({
+                  method,
+                  path,
+                  model,
+                  provider: result.provider.id,
+                  modelId: result.modelId,
+                  status: 500,
+                  headers,
+                  body,
+                  error: new Error(ev.error.message),
+                  partialResponse: partial || undefined,
+                });
+                logger.error(
+                  `Stream error: ${method} ${path} model=${model} provider=${result.provider.id}: ${ev.error.message}${dump ? ` (dump: ${dump})` : ""}`,
+                );
+              }
               const text = adapter.encodeStreamEvent(ev, ctx);
-              if (text) controller.enqueue(encoder.encode(text));
+              if (text) {
+                appendPartial(text);
+                controller.enqueue(encoder.encode(text));
+              }
             }
+            logger.debug(`${method} ${path} model=${model} stream completed in ${Date.now() - startedAt}ms`);
           } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            const dump = writeErrorDump({
+              method,
+              path,
+              model,
+              provider: result.provider.id,
+              modelId: result.modelId,
+              status: 500,
+              headers,
+              body,
+              error: e,
+              partialResponse: partial || undefined,
+            });
+            logger.error(
+              `Stream failed: ${method} ${path} model=${model} provider=${result.provider.id}: ${msg}${dump ? ` (dump: ${dump})` : ""}`,
+            );
             const err = `event: error\ndata: ${JSON.stringify({
               type: "error",
-              error: { type: "upstream_error", message: e instanceof Error ? e.message : String(e) },
+              error: { type: "upstream_error", message: msg },
             })}\n\n`;
             controller.enqueue(encoder.encode(err));
           } finally {
@@ -107,10 +186,20 @@ export function createApp(registry: Registry): Hono {
         headers: adapter.streamHeaders?.() ?? { "Content-Type": "text/event-stream" },
       });
     } catch (e) {
-      return c.json(
-        { error: { message: e instanceof Error ? e.message : String(e), type: "gateway_error" } },
-        500,
+      const msg = e instanceof Error ? e.message : String(e);
+      const dump = writeErrorDump({
+        method,
+        path,
+        model,
+        status: 500,
+        headers,
+        body,
+        error: e,
+      });
+      logger.error(
+        `Request failed: ${method} ${path} model=${model}: ${msg}${dump ? ` (dump: ${dump})` : ""}`,
       );
+      return c.json({ error: { message: msg, type: "gateway_error" } }, 500);
     }
   });
 

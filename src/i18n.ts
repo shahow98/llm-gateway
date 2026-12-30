@@ -66,6 +66,7 @@ const MESSAGES: Record<Lang, Record<string, string>> = {
 
     "config.updated": "Updated {key} = {value}",
     "config.unknownKey": "Unknown config key: {key}",
+    "config.invalidValue": "Invalid value for {key}: {value} (expected: {expected})",
     "config.file": "Config file: {path}",
 
     "models.fetchFailed": "[{id}] Failed to fetch models: {error}",
@@ -136,6 +137,7 @@ Usage:
   llm-gateway plugins [list|enable [id]|disable [id]]  List/enable/disable plugins (interactive if no id)
   llm-gateway login [provider]                         Log in to a provider (interactive if no id)
   llm-gateway models                                   List models
+  llm-gateway version                                  Show version
 
 Supported harnesses: {harnesses}
 For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issues`,
@@ -200,6 +202,7 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
 
     "config.updated": "已更新 {key} = {value}",
     "config.unknownKey": "未知配置项: {key}",
+    "config.invalidValue": "{key} 的值无效: {value}（期望: {expected}）",
     "config.file": "配置文件: {path}",
 
     "models.fetchFailed": "[{id}] 获取模型失败: {error}",
@@ -270,6 +273,7 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
   llm-gateway plugins [list|enable [id]|disable [id]]  列出/启用/禁用插件（无 id 时交互选择）
   llm-gateway login [provider]                         登录提供商（无 id 时交互选择）
   llm-gateway models                                   列出模型
+  llm-gateway version                                  显示版本号
 
 支持的 harness: {harnesses}
 其他 harness 请到 https://github.com/shahow98/llm-gateway/issues 提 issue。`,

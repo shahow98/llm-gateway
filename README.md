@@ -28,11 +28,12 @@ llm-gateway config [get|set k v]          查看/修改配置
 llm-gateway plugins                       列出已加载插件
 llm-gateway login [provider]              登录提供商（无 id 时交互选择）
 llm-gateway models                        列出模型
+llm-gateway version                       显示当前版本号（也支持 --version / -v）
 ```
 
 ### 后台运行
 
-`start` 以 detached 进程启动服务，日志写入 `~/.llm-gateway/gateway.log`，运行信息（pid/端口/启动时间）写入 `~/.llm-gateway/gateway.pid`。
+`start` 以 detached 进程启动服务，日志写入 `~/.llm-gateway/logs/gateway-YYYY-MM-DD.log`（按天切分），运行信息（pid/端口/启动时间）写入 `~/.llm-gateway/gateway.pid`。
 
 - `status` 显示 pid、地址、启动时间、健康检查结果（adapters/providers）
 - `stop` 先 SIGTERM，5 秒未退出则 SIGKILL
@@ -48,6 +49,7 @@ llm-gateway models                        列出模型
 ~/.llm-gateway/
 ├── config.json        服务配置
 ├── models.json        模型列表缓存
+├── logs/              日志目录（gateway-YYYY-MM-DD.log + errors/ 错误转储）
 ├── adapters/          外部协议 adapter 插件（*.js / *.mjs 或文件夹）
 └── providers/         外部 provider 插件（*.js / *.mjs 或文件夹）
 ```
@@ -58,6 +60,10 @@ llm-gateway models                        列出模型
 {
   "host": "127.0.0.1",
   "port": 3456,
+  "logging": {
+    "level": "info",
+    "retentionDays": 7
+  },
   "adapters": {
     "enabled": ["openai-chat", "openai-responses", "anthropic-messages"],
     "dirs": []
@@ -70,6 +76,18 @@ llm-gateway models                        列出模型
 ```
 
 环境变量：`LLM_GATEWAY_HOST`、`LLM_GATEWAY_PORT`。
+
+### 日志与错误排查
+
+- `logging.level`：`debug` | `info` | `warn` | `error`，默认 `info`
+- `logging.retentionDays`：日志保留天数，默认 `7`；`0` 表示永久保留。启动时及每 6 小时自动清理过期日志和错误转储
+- 日志文件：`~/.llm-gateway/logs/gateway-YYYY-MM-DD.log`
+- 中转请求失败（无可用 provider、上游报错、流式错误、非法 JSON 等）时，会在 `~/.llm-gateway/logs/errors/` 写入一个 `error-<timestamp>-<rand>.json`，包含完整请求体、请求头（敏感头已脱敏）、provider/model、错误堆栈以及流式场景下已输出的部分响应，日志中会打印对应文件路径
+
+```bash
+llm-gateway config set logging.level debug
+llm-gateway config set logging.retentionDays 14
+```
 
 ## 引入示例 provider
 

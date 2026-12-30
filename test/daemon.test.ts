@@ -46,7 +46,8 @@ describe("daemon pid file", () => {
     const { getStatus } = await import("../src/daemon.ts");
     const st = await getStatus();
     expect(st.running).toBe(false);
-    expect(st.logFile).toContain("gateway.log");
+    expect(st.logFile).toContain("gateway-");
+    expect(st.logFile).toContain(".log");
   });
 
   it("stopDaemon is a no-op when not running", async () => {

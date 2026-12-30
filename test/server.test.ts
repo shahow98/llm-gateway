@@ -1,7 +1,11 @@
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createApp } from "../src/server.ts";
 import { Registry } from "../src/core/registry.ts";
 import { registerBuiltinAdapters } from "../src/core/builtin.ts";
+import { configureLogger, resetLogger } from "../src/core/logger.ts";
 import type { IREvent, IRRequest, ModelInfo } from "../src/core/ir.ts";
 import type { Provider } from "../src/core/registry.ts";
 
@@ -103,5 +107,70 @@ describe("server", () => {
       body: JSON.stringify({ model: "nope", messages: [{ role: "user", content: "hi" }] }),
     });
     expect(res.status).toBe(500);
+  });
+
+  it("writes full error dump when a request fails", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gw-server-err-"));
+    try {
+      configureLogger({ dir: tmp, fileEnabled: true, consoleEnabled: false, level: "error" });
+      const app = makeApp();
+      const res = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer secret" },
+        body: JSON.stringify({ model: "nope", messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(res.status).toBe(500);
+      const errorsDir = path.join(tmp, "errors");
+      const files = fs.readdirSync(errorsDir);
+      expect(files.length).toBe(1);
+      const dump = JSON.parse(fs.readFileSync(path.join(errorsDir, files[0]), "utf8"));
+      expect(dump.method).toBe("POST");
+      expect(dump.path).toBe("/v1/chat/completions");
+      expect(dump.model).toBe("nope");
+      expect(dump.body.messages[0].content).toBe("hi");
+      expect(dump.headers.authorization).toBe("[REDACTED]");
+      expect(dump.error.message).toContain("No provider found");
+    } finally {
+      resetLogger();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("writes error dump when streaming provider emits error event", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gw-server-stream-err-"));
+    try {
+      configureLogger({ dir: tmp, fileEnabled: true, consoleEnabled: false, level: "error" });
+      const registry = new Registry();
+      registerBuiltinAdapters(registry, ["openai-chat"]);
+      registry.registerProvider({
+        id: "bad",
+        async listModels() {
+          return [];
+        },
+        async *chat(req: IRRequest): AsyncIterable<IREvent> {
+          yield { type: "message_start", id: "e1", model: req.model };
+          yield { type: "error", error: { type: "upstream_error", message: "boom" } };
+        },
+      });
+      const app = createApp(registry);
+      const res = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "bad/x", stream: true, messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+      const errorsDir = path.join(tmp, "errors");
+      const files = fs.readdirSync(errorsDir);
+      expect(files.length).toBe(1);
+      const dump = JSON.parse(fs.readFileSync(path.join(errorsDir, files[0]), "utf8"));
+      expect(dump.provider).toBe("bad");
+      expect(dump.modelId).toBe("x");
+      expect(dump.body.stream).toBe(true);
+      expect(dump.error.message).toBe("boom");
+    } finally {
+      resetLogger();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

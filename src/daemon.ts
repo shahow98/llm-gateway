@@ -16,6 +16,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { getDataDir } from "./config.ts";
+import { getDailyLogFile } from "./core/logger.ts";
 
 export interface PidInfo {
   pid: number;
@@ -29,7 +30,7 @@ export function getPidFile(): string {
 }
 
 export function getLogFile(): string {
-  return path.join(getDataDir(), "gateway.log");
+  return getDailyLogFile();
 }
 
 export function readPidInfo(): PidInfo | null {
@@ -119,13 +120,14 @@ export async function startDaemon(opts: StartOptions): Promise<StartResult> {
   if (existing) removePidFile();
 
   const logFile = getLogFile();
+  fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
   const fd = fs.openSync(logFile, "a");
   const args = [cliEntry(), "serve", "--no-init", "--host", opts.host, "--port", String(opts.port), ...(opts.extraArgs ?? [])];
   const child = spawn(process.execPath, args, {
     detached: true,
     stdio: ["ignore", fd, fd],
     windowsHide: true,
-    env: { ...process.env },
+    env: { ...process.env, LLM_GATEWAY_DAEMON: "1" },
   });
   child.unref();
   fs.closeSync(fd);
