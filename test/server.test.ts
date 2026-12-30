@@ -5,7 +5,8 @@ import path from "node:path";
 import { createApp } from "../src/server.ts";
 import { Registry } from "../src/core/registry.ts";
 import { registerBuiltinAdapters } from "../src/core/builtin.ts";
-import { configureLogger, resetLogger } from "../src/core/logger.ts";
+import { configureLogger, getDailyLogFile, resetLogger } from "../src/core/logger.ts";
+import { ProviderError } from "../src/core/errors.ts";
 import type { IREvent, IRRequest, ModelInfo } from "../src/core/ir.ts";
 import type { Provider } from "../src/core/registry.ts";
 
@@ -168,6 +169,134 @@ describe("server", () => {
       expect(dump.modelId).toBe("x");
       expect(dump.body.stream).toBe(true);
       expect(dump.error.message).toBe("boom");
+    } finally {
+      resetLogger();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("returns upstream 4xx status and error type", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gw-server-4xx-"));
+    try {
+      configureLogger({ dir: tmp, fileEnabled: true, consoleEnabled: false, level: "error" });
+      const registry = new Registry();
+      registerBuiltinAdapters(registry, ["openai-chat"]);
+      registry.registerProvider({
+        id: "limited",
+        async listModels() {
+          return [];
+        },
+        async *chat(): AsyncIterable<IREvent> {
+          throw new ProviderError("srdcloud HTTP 424: exceeds the context window", { status: 424 });
+        },
+      });
+      const app = createApp(registry);
+      const res = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "limited/x", messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(res.status).toBe(424);
+      const body: any = await res.json();
+      expect(body.error.type).toBe("invalid_request_error");
+      expect(body.error.message).toContain("exceeds the context window");
+
+      const errorsDir = path.join(tmp, "errors");
+      const files = fs.readdirSync(errorsDir);
+      expect(files.length).toBe(1);
+      const dump = JSON.parse(fs.readFileSync(path.join(errorsDir, files[0]), "utf8"));
+      expect(dump.status).toBe(424);
+    } finally {
+      resetLogger();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("returns 502 for upstream network errors", async () => {
+    const registry = new Registry();
+    registerBuiltinAdapters(registry, ["openai-chat"]);
+    registry.registerProvider({
+      id: "net",
+      async listModels() {
+        return [];
+      },
+      async *chat(): AsyncIterable<IREvent> {
+        throw new ProviderError("fetch failed", { status: 502 });
+      },
+    });
+    const app = createApp(registry);
+    const res = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "net/x", messages: [{ role: "user", content: "hi" }] }),
+    });
+    expect(res.status).toBe(502);
+    const body: any = await res.json();
+    expect(body.error.type).toBe("upstream_error");
+  });
+
+  it("does not write error dump when client aborts stream", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gw-server-abort-"));
+    try {
+      configureLogger({ dir: tmp, fileEnabled: true, consoleEnabled: false, level: "info" });
+      const registry = new Registry();
+      registerBuiltinAdapters(registry, ["openai-chat"]);
+      registry.registerProvider({
+        id: "abort",
+        async listModels() {
+          return [];
+        },
+        async *chat(req: IRRequest): AsyncIterable<IREvent> {
+          yield { type: "message_start", id: "e1", model: req.model };
+          throw new Error("Client connection prematurely closed.");
+        },
+      });
+      const app = createApp(registry);
+      const res = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "abort/x", stream: true, messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+      expect(fs.existsSync(path.join(tmp, "errors"))).toBe(false);
+      const log = fs.readFileSync(getDailyLogFile(), "utf8");
+      expect(log).toContain("Stream cancelled by client");
+    } finally {
+      resetLogger();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("stream error event uses invalid_request_error for upstream 4xx", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gw-server-stream-4xx-"));
+    try {
+      configureLogger({ dir: tmp, fileEnabled: true, consoleEnabled: false, level: "error" });
+      const registry = new Registry();
+      registerBuiltinAdapters(registry, ["openai-chat"]);
+      registry.registerProvider({
+        id: "limited",
+        async listModels() {
+          return [];
+        },
+        async *chat(): AsyncIterable<IREvent> {
+          throw new ProviderError("context window exceeded", { status: 424 });
+        },
+      });
+      const app = createApp(registry);
+      const res = await app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "limited/x", stream: true, messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).toContain('"type":"invalid_request_error"');
+      const errorsDir = path.join(tmp, "errors");
+      const files = fs.readdirSync(errorsDir);
+      expect(files.length).toBe(1);
+      const dump = JSON.parse(fs.readFileSync(path.join(errorsDir, files[0]), "utf8"));
+      expect(dump.status).toBe(424);
     } finally {
       resetLogger();
       fs.rmSync(tmp, { recursive: true, force: true });

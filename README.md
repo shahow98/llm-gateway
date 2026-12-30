@@ -83,6 +83,8 @@ llm-gateway version                       显示当前版本号（也支持 --ve
 - `logging.retentionDays`：日志保留天数，默认 `7`；`0` 表示永久保留。启动时及每 6 小时自动清理过期日志和错误转储
 - 日志文件：`~/.llm-gateway/logs/gateway-YYYY-MM-DD.log`
 - 中转请求失败（无可用 provider、上游报错、流式错误、非法 JSON 等）时，会在 `~/.llm-gateway/logs/errors/` 写入一个 `error-<timestamp>-<rand>.json`，包含完整请求体、请求头（敏感头已脱敏）、provider/model、错误堆栈以及流式场景下已输出的部分响应，日志中会打印对应文件路径
+- 客户端主动断开连接（如 harness 取消请求）只记录 `info` 日志，不写错误转储
+- provider 抛出的错误如果带有 `status`（或 `statusCode`）字段，gateway 会按该状态码返回：4xx 原样返回并标记为 `invalid_request_error`，5xx 标记为 `upstream_error`；未带状态码的错误返回 500
 
 ```bash
 llm-gateway config set logging.level debug
@@ -118,6 +120,14 @@ export default {
     yield { type: "message_stop" };
   },
 };
+```
+
+provider 可以通过在 `Error` 上附加 `status` 字段让 gateway 返回正确的 HTTP 状态码，例如上游 424/429 原样透传，网络错误用 502：
+
+```js
+const err = new Error(`upstream HTTP ${resp.status}: ${detail}`);
+err.status = resp.status;
+throw err;
 ```
 
 ### 提供商鉴权（可选）

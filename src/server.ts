@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import { collectResponse, runPipeline } from "./core/pipeline.ts";
 import { collectAllModels } from "./core/models.ts";
 import { logger, writeErrorDump } from "./core/logger.ts";
+import { errorStatus, errorType, isClientAbort } from "./core/errors.ts";
 import type { Registry } from "./core/registry.ts";
 import type { ModelInfo } from "./core/ir.ts";
 
@@ -101,14 +102,22 @@ export function createApp(registry: Registry): Hono {
           logger.debug(`${method} ${path} model=${model} completed in ${Date.now() - startedAt}ms`);
           return c.json(adapter.encodeResponse(resp, ctx));
         } catch (e) {
+          if (isClientAbort(e, c.req.raw.signal)) {
+            logger.info(
+              `Request cancelled by client: ${method} ${path} model=${model} after ${Date.now() - startedAt}ms`,
+            );
+            return c.json({ error: { message: "Client closed request", type: "client_closed" } }, 499 as any);
+          }
           const msg = e instanceof Error ? e.message : String(e);
+          const status = errorStatus(e);
+          const type = errorType(e);
           const dump = writeErrorDump({
             method,
             path,
             model,
             provider: result.provider.id,
             modelId: result.modelId,
-            status: 500,
+            status,
             headers,
             body,
             error: e,
@@ -116,7 +125,7 @@ export function createApp(registry: Registry): Hono {
           logger.error(
             `Request failed: ${method} ${path} model=${model} provider=${result.provider.id}: ${msg}${dump ? ` (dump: ${dump})` : ""}`,
           );
-          return c.json({ error: { message: msg, type: "gateway_error" } }, 500);
+          return c.json({ error: { message: msg, type } }, status as any);
         }
       }
 
@@ -131,13 +140,14 @@ export function createApp(registry: Registry): Hono {
           try {
             for await (const ev of result.events) {
               if (ev.type === "error") {
+                const status = ev.error.type === "invalid_request_error" ? 400 : 500;
                 const dump = writeErrorDump({
                   method,
                   path,
                   model,
                   provider: result.provider.id,
                   modelId: result.modelId,
-                  status: 500,
+                  status,
                   headers,
                   body,
                   error: new Error(ev.error.message),
@@ -155,14 +165,22 @@ export function createApp(registry: Registry): Hono {
             }
             logger.debug(`${method} ${path} model=${model} stream completed in ${Date.now() - startedAt}ms`);
           } catch (e) {
+            if (isClientAbort(e, c.req.raw.signal)) {
+              logger.info(
+                `Stream cancelled by client: ${method} ${path} model=${model} after ${Date.now() - startedAt}ms`,
+              );
+              return;
+            }
             const msg = e instanceof Error ? e.message : String(e);
+            const status = errorStatus(e);
+            const type = errorType(e);
             const dump = writeErrorDump({
               method,
               path,
               model,
               provider: result.provider.id,
               modelId: result.modelId,
-              status: 500,
+              status,
               headers,
               body,
               error: e,
@@ -173,11 +191,19 @@ export function createApp(registry: Registry): Hono {
             );
             const err = `event: error\ndata: ${JSON.stringify({
               type: "error",
-              error: { type: "upstream_error", message: msg },
+              error: { type, message: msg },
             })}\n\n`;
-            controller.enqueue(encoder.encode(err));
+            try {
+              controller.enqueue(encoder.encode(err));
+            } catch {
+              /* 客户端已断开，忽略写入失败 */
+            }
           } finally {
-            controller.close();
+            try {
+              controller.close();
+            } catch {
+              /* 客户端已断开，忽略关闭失败 */
+            }
           }
         },
       });
@@ -186,12 +212,20 @@ export function createApp(registry: Registry): Hono {
         headers: adapter.streamHeaders?.() ?? { "Content-Type": "text/event-stream" },
       });
     } catch (e) {
+      if (isClientAbort(e, c.req.raw.signal)) {
+        logger.info(
+          `Request cancelled by client: ${method} ${path} model=${model} after ${Date.now() - startedAt}ms`,
+        );
+        return c.json({ error: { message: "Client closed request", type: "client_closed" } }, 499 as any);
+      }
       const msg = e instanceof Error ? e.message : String(e);
+      const status = errorStatus(e);
+      const type = errorType(e);
       const dump = writeErrorDump({
         method,
         path,
         model,
-        status: 500,
+        status,
         headers,
         body,
         error: e,
@@ -199,7 +233,7 @@ export function createApp(registry: Registry): Hono {
       logger.error(
         `Request failed: ${method} ${path} model=${model}: ${msg}${dump ? ` (dump: ${dump})` : ""}`,
       );
-      return c.json({ error: { message: msg, type: "gateway_error" } }, 500);
+      return c.json({ error: { message: msg, type } }, status as any);
     }
   });
 
