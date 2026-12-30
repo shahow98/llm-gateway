@@ -212,6 +212,8 @@ export async function discoverPluginsInDir(
   }
 
   for (const name of entries) {
+    // 跳过隐藏文件/目录（如插件文件夹内的 .git）
+    if (name.startsWith(".")) continue;
     const full = path.join(dir, name);
 
     if (isFile(full)) {

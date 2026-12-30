@@ -162,6 +162,24 @@ describe("plugin discovery", () => {
     }
   });
 
+  it("ignores hidden files and folders such as .git", async () => {
+    const root = makeTempDir();
+    try {
+      const dir = path.join(root, "srdcloud");
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, "srdcloud.mjs"), pluginSource("srdcloud"));
+      fs.mkdirSync(path.join(dir, ".git"));
+      fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+      fs.writeFileSync(path.join(root, ".hidden.mjs"), `throw new Error("must not import");\n`);
+
+      const { plugins, errors } = await discoverPluginsInDir(root);
+      expect(errors).toEqual([]);
+      expect(plugins.map((p) => p.id)).toEqual(["srdcloud"]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("loadPluginsFromDirs registers enabled folder plugins", async () => {
     const root = makeTempDir();
     try {
