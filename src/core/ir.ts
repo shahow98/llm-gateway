@@ -126,7 +126,17 @@ export interface ModelInfo {
   capabilities: {
     vision: boolean;
     tools: boolean;
-    thinking: { switchable: boolean; efforts: string[]; defaultEffort?: string | null };
+    thinking: {
+      switchable: boolean;
+      efforts: string[];
+      defaultEffort?: string | null;
+      /**
+       * 客户端 effort 级别 → 上游 effort 的映射（可选）。
+       * 例如 GLM-5.3 上游只支持 low/high/max，但 xhigh 可映射到 high。
+       * 值为 null 表示该级别不支持。
+       */
+      effortMap?: Record<string, string | null>;
+    };
   };
   /** 原始字段透传 */
   raw?: unknown;

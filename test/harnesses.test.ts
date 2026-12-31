@@ -11,7 +11,15 @@ const models: ModelInfo[] = [
     displayName: "GLM-5.3",
     contextWindow: 256000,
     maxTokens: 16000,
-    capabilities: { vision: false, tools: true, thinking: { switchable: false, efforts: ["low", "high"] } },
+    capabilities: {
+      vision: false,
+      tools: true,
+      thinking: {
+        switchable: false,
+        efforts: ["low", "high"],
+        effortMap: { off: null, minimal: "low", low: "low", medium: "low", high: "high", xhigh: "high", max: "max" },
+      },
+    },
   },
   {
     id: "srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan",
@@ -196,6 +204,20 @@ describe("dsh harness", () => {
     // 推理模型 maxTokens 下限 64000，避免 16000 被 reasoning 吃光
     expect(llm.config.providers["llm-gateway"].models[0].maxTokens).toBe(64000);
     expect(llm.config.providers["llm-gateway"].models[1].maxTokens).toBe(64000);
+    // effortMap 中的别名级别（如 xhigh）也要暴露给 dsh，否则 dsh 会拒绝该 effort
+    expect(llm.config.providers["llm-gateway"].models[0].reasoningEfforts).toEqual({
+      minimal: "minimal",
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    });
+    // 没有 effortMap 时回退到 efforts 列表
+    expect(llm.config.providers["llm-gateway"].models[1].reasoningEfforts).toEqual({
+      low: "low",
+      high: "high",
+    });
     const def = doc.find((e: any) => e.id === "agent-default-model");
     expect(def.config.provider).toBe("llm-gateway");
     expect(def.config.model).toBe("srdcloud/GLM-5.3-TokenPlan");

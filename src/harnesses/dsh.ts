@@ -59,10 +59,26 @@ function findEntryIndex(doc: YAML.Document, id: string): number {
   return seq.items.findIndex((it: any) => YAML.isMap(it) && it.get("id") === id);
 }
 
+/**
+ * 客户端可选的 reasoning effort 级别。
+ * 优先使用 provider 提供的 effortMap（如 xhigh → high），
+ * 这样 dsh 校验时能接受网关实际支持的别名级别；否则回退到 efforts 列表。
+ */
+function supportedEfforts(thinking: ModelInfo["capabilities"]["thinking"] | undefined): string[] {
+  const map = thinking?.effortMap;
+  if (map && typeof map === "object") {
+    const levels = Object.entries(map)
+      .filter(([level, wire]) => level !== "off" && typeof wire === "string" && wire.length > 0)
+      .map(([level]) => level);
+    if (levels.length > 0) return levels;
+  }
+  return thinking?.efforts ?? [];
+}
+
 function effectiveMaxTokens(m: ModelInfo): number {
   const configured = m.maxTokens ?? 16384;
   const thinking = m.capabilities?.thinking;
-  const isReasoning = Boolean(thinking?.switchable) || (thinking?.efforts?.length ?? 0) > 0;
+  const isReasoning = Boolean(thinking?.switchable) || supportedEfforts(thinking).length > 0;
   if (!isReasoning) return configured;
   // 推理模型的 reasoning token 和可见输出共享 max_tokens；给一个 64000 的
   // 下限（不超过上下文窗口），避免 16000 被 reasoning 吃光后 finish_reason=length。
@@ -80,9 +96,10 @@ function toDshModel(m: ModelInfo): Record<string, unknown> {
     maxTokens: effectiveMaxTokens(m),
     input: m.capabilities?.vision ? ["text", "image"] : ["text"],
   };
-  if (thinking?.switchable || (thinking?.efforts?.length ?? 0) > 0) {
+  const levels = supportedEfforts(thinking);
+  if (thinking?.switchable || levels.length > 0) {
     const efforts: Record<string, string> = {};
-    for (const e of thinking?.efforts ?? []) efforts[e] = e;
+    for (const e of levels) efforts[e] = e;
     if (Object.keys(efforts).length > 0) out.reasoningEfforts = efforts;
   }
   return out;
