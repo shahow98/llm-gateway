@@ -47,6 +47,65 @@ afterEach(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true });
 });
 
+describe("harness default helpers", () => {
+  it("derives supported thinking levels per harness", async () => {
+    const { supportedThinkingLevels, resolveDefaultThinking, resolveDefaultModel } = await import(
+      "../src/harnesses/defaults.ts"
+    );
+    // GLM: effortMap 中 off 为 null，dsh 不暴露 off
+    expect(supportedThinkingLevels("pi", models[0])).toEqual([
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(supportedThinkingLevels("dsh", models[0])).toEqual([
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    // 没有 effortMap 时 pi 默认 off..high，dsh 回退到 efforts
+    expect(supportedThinkingLevels("pi", models[1])).toEqual(["off", "minimal", "low", "medium", "high"]);
+    expect(supportedThinkingLevels("dsh", models[1])).toEqual(["low", "high"]);
+    expect(supportedThinkingLevels("claude-code", models[0])).toEqual([]);
+
+    expect(resolveDefaultThinking("pi", models[0], "xhigh")).toBe("xhigh");
+    expect(resolveDefaultThinking("pi", models[0], "off")).toBe("medium");
+    expect(resolveDefaultThinking("dsh", models[1], "max")).toBe("high");
+    expect(resolveDefaultThinking("claude-code", models[0], "high")).toBeUndefined();
+
+    expect(resolveDefaultModel(models, "srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan")).toEqual({
+      id: "srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan",
+      missing: false,
+    });
+    expect(resolveDefaultModel(models, "srdcloud/gone")).toEqual({
+      id: "srdcloud/GLM-5.3-TokenPlan",
+      missing: true,
+    });
+  });
+
+  it("promptDefaultModel picks model and thinking", async () => {
+    const { promptDefaultModel } = await import("../src/harnesses/defaults.ts");
+    const { piHarness } = await import("../src/harnesses/pi.ts");
+    const answers = ["2", "3"];
+    const selection = await promptDefaultModel(
+      async () => answers.shift() ?? "",
+      piHarness,
+      models,
+      { model: models[0].id, thinking: "low" },
+    );
+    expect(selection).toEqual({
+      model: "srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan",
+      thinking: "low",
+    });
+  });
+});
+
 describe("pi harness", () => {
   it("apply writes provider and restore reverts", async () => {
     const { piHarness } = await import("../src/harnesses/pi.ts");
@@ -67,14 +126,71 @@ describe("pi harness", () => {
     expect(data.providers["llm-gateway"].models).toHaveLength(2);
     expect(data.providers["llm-gateway"].models[1].input).toEqual(["text", "image"]);
     expect(data.providers["llm-gateway"].models[0].contextWindow).toBe(256000);
+    // effortMap 透传给 pi 的 thinkingLevelMap
+    expect(data.providers["llm-gateway"].models[0].thinkingLevelMap).toEqual(models[0].capabilities.thinking.effortMap);
+    expect(data.providers["llm-gateway"].models[1].thinkingLevelMap).toBeUndefined();
     // 原有 provider 保留
     expect(data.providers.other).toEqual({ baseUrl: "x" });
+
+    // 默认模型 / thinking 写入 settings.json
+    const settingsFile = path.join(dir, "settings.json");
+    const settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+    expect(settings.defaultProvider).toBe("llm-gateway");
+    expect(settings.defaultModel).toBe("srdcloud/GLM-5.3-TokenPlan");
+    expect(settings.defaultThinkingLevel).toBe("medium");
 
     piHarness.restore();
     expect(piHarness.isProxied()).toBe(false);
     const after = JSON.parse(fs.readFileSync(file, "utf8"));
     expect(after.providers["llm-gateway"]).toBeUndefined();
     expect(after.providers.other).toEqual({ baseUrl: "x" });
+    const settingsAfter = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+    expect(settingsAfter.defaultProvider).toBeUndefined();
+    expect(settingsAfter.defaultModel).toBeUndefined();
+    expect(settingsAfter.defaultThinkingLevel).toBeUndefined();
+  });
+
+  it("honors default model / thinking and falls back when model missing", async () => {
+    const { piHarness } = await import("../src/harnesses/pi.ts");
+    const dir = path.join(tmpHome, ".pi", "agent");
+    fs.mkdirSync(dir, { recursive: true });
+    const settingsFile = path.join(dir, "settings.json");
+    fs.writeFileSync(
+      settingsFile,
+      JSON.stringify({ defaultProvider: "other", defaultModel: "old", defaultThinkingLevel: "low", theme: "dark" }),
+    );
+
+    piHarness.apply({
+      baseUrl: "http://127.0.0.1:3456",
+      protocol: "openai-chat",
+      models,
+      modelOverrides: { default: "srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan" },
+      defaultThinking: "high",
+    });
+    let settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+    expect(settings.defaultProvider).toBe("llm-gateway");
+    expect(settings.defaultModel).toBe("srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan");
+    expect(settings.defaultThinkingLevel).toBe("high");
+    expect(settings.theme).toBe("dark");
+
+    // 配置的模型不存在 → 回退到第一个模型，thinking 也回退到该模型支持的级别
+    piHarness.apply({
+      baseUrl: "http://127.0.0.1:3456",
+      protocol: "openai-chat",
+      models,
+      modelOverrides: { default: "srdcloud/gone" },
+      defaultThinking: "off",
+    });
+    settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+    expect(settings.defaultModel).toBe("srdcloud/GLM-5.3-TokenPlan");
+    expect(settings.defaultThinkingLevel).toBe("medium");
+
+    piHarness.restore();
+    const restored = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+    expect(restored.defaultProvider).toBe("other");
+    expect(restored.defaultModel).toBe("old");
+    expect(restored.defaultThinkingLevel).toBe("low");
+    expect(restored.theme).toBe("dark");
   });
 
   it("anthropic protocol uses baseUrl without /v1", async () => {
@@ -221,6 +337,7 @@ describe("dsh harness", () => {
     const def = doc.find((e: any) => e.id === "agent-default-model");
     expect(def.config.provider).toBe("llm-gateway");
     expect(def.config.model).toBe("srdcloud/GLM-5.3-TokenPlan");
+    expect(def.config.reasoningEffort).toBe("high");
 
     dshHarness.restore();
     expect(dshHarness.isProxied()).toBe(false);
@@ -230,5 +347,61 @@ describe("dsh harness", () => {
     const def2 = after.find((e: any) => e.id === "agent-default-model");
     expect(def2.config.provider).toBe("srdcloud-direct");
     expect(def2.config.model).toBe("OldModel");
+    expect(def2.config.reasoningEffort).toBeUndefined();
+  });
+
+  it("honors default model / thinking and falls back when model missing", async () => {
+    const { dshHarness } = await import("../src/harnesses/dsh.ts");
+    const dir = path.join(tmpHome, ".dsh", "profiles", "desktop");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "cordis.patch.yml");
+    fs.writeFileSync(
+      file,
+      `- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers: {}
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: srdcloud-direct
+    model: OldModel
+    reasoningEffort: max
+`,
+    );
+
+    dshHarness.apply({
+      baseUrl: "http://127.0.0.1:3456",
+      protocol: "openai-chat",
+      models,
+      profile: "desktop",
+      modelOverrides: { default: "srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan" },
+      defaultThinking: "low",
+    });
+    let doc = YAML.parse(fs.readFileSync(file, "utf8"));
+    let def = doc.find((e: any) => e.id === "agent-default-model");
+    expect(def.config.model).toBe("srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan");
+    expect(def.config.reasoningEffort).toBe("low");
+
+    // 配置的模型不存在 → 回退到第一个模型；不支持的 thinking 回退到模型默认
+    dshHarness.apply({
+      baseUrl: "http://127.0.0.1:3456",
+      protocol: "openai-chat",
+      models,
+      profile: "desktop",
+      modelOverrides: { default: "srdcloud/gone" },
+      defaultThinking: "off",
+    });
+    doc = YAML.parse(fs.readFileSync(file, "utf8"));
+    def = doc.find((e: any) => e.id === "agent-default-model");
+    expect(def.config.model).toBe("srdcloud/GLM-5.3-TokenPlan");
+    expect(def.config.reasoningEffort).toBe("high");
+
+    dshHarness.restore();
+    const after = YAML.parse(fs.readFileSync(file, "utf8"));
+    const def2 = after.find((e: any) => e.id === "agent-default-model");
+    expect(def2.config.provider).toBe("srdcloud-direct");
+    expect(def2.config.model).toBe("OldModel");
+    expect(def2.config.reasoningEffort).toBe("max");
   });
 });

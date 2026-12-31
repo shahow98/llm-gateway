@@ -13,6 +13,7 @@ import path from "node:path";
 import type { ModelInfo } from "../core/ir.ts";
 import type { BackupEntry, HarnessAdapter, HarnessApplyOptions, HarnessDetectResult } from "./types.ts";
 import { clearBackups, deleteAtPath, getAtPath, getBackups, setAtPath, setBackups } from "./state.ts";
+import { resolveDefaultModel, resolveDefaultThinking } from "./defaults.ts";
 
 const PROVIDER_KEY = "llm-gateway";
 
@@ -25,6 +26,10 @@ const PROTOCOL_MAP: Record<string, string> = {
 
 function modelsFile(): string {
   return path.join(os.homedir(), ".pi", "agent", "models.json");
+}
+
+function settingsFile(): string {
+  return path.join(os.homedir(), ".pi", "agent", "settings.json");
 }
 
 function readJson(file: string): any {
@@ -41,15 +46,25 @@ function writeJson(file: string, data: unknown): void {
 
 function toPiModel(m: ModelInfo): Record<string, unknown> {
   const thinking = m.capabilities?.thinking;
-  return {
+  const effortMap = thinking?.effortMap;
+  const hasThinking = Boolean(
+    thinking?.switchable ||
+      (thinking?.efforts?.length ?? 0) > 0 ||
+      (effortMap && Object.keys(effortMap).length > 0),
+  );
+  const out: Record<string, unknown> = {
     id: m.id,
     name: m.displayName ?? m.id,
-    reasoning: Boolean(thinking?.switchable || (thinking?.efforts?.length ?? 0) > 0),
+    reasoning: hasThinking,
     input: m.capabilities?.vision ? ["text", "image"] : ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: m.contextWindow ?? 128000,
     maxTokens: m.maxTokens ?? 16384,
   };
+  if (effortMap && Object.keys(effortMap).length > 0) {
+    out.thinkingLevelMap = effortMap;
+  }
+  return out;
 }
 
 export const piHarness: HarnessAdapter = {
@@ -77,15 +92,26 @@ export const piHarness: HarnessAdapter = {
     const data = readJson(file);
     const api = PROTOCOL_MAP[opts.protocol] ?? "openai-completions";
 
-    // 备份原值（仅首次，避免覆盖真正的原始配置）
+    // 备份原值（按字段补齐，避免覆盖真正的原始配置）
     const existing = getBackups("pi");
-    if (existing.length === 0) {
-      const { value, existed } = getAtPath(data, ["providers", PROVIDER_KEY]);
-      const entries: BackupEntry[] = [
-        { file, path: ["providers", PROVIDER_KEY], original: value, existed },
-      ];
-      setBackups("pi", entries);
+    const backedUp = new Set(existing.map((b) => `${b.file}|${b.path.join(".")}`));
+    const missing: BackupEntry[] = [];
+    const addBackup = (f: string, p: (string | number)[], value: unknown, existed: boolean) => {
+      if (backedUp.has(`${f}|${p.join(".")}`)) return;
+      missing.push({ file: f, path: p, original: value, existed });
+    };
+
+    const providerPath = ["providers", PROVIDER_KEY];
+    const { value: providerValue, existed: providerExisted } = getAtPath(data, providerPath);
+    addBackup(file, providerPath, providerValue, providerExisted);
+
+    const settingsPath = settingsFile();
+    const settings = readJson(settingsPath);
+    for (const key of ["defaultProvider", "defaultModel", "defaultThinkingLevel"]) {
+      const { value, existed } = getAtPath(settings, [key]);
+      addBackup(settingsPath, [key], value, existed);
     }
+    if (missing.length > 0) setBackups("pi", [...existing, ...missing]);
 
     // baseUrl 按协议区分：OpenAI 系 SDK 需要 /v1 后缀，Anthropic SDK 自己拼 /v1/messages
     const baseUrl = api === "anthropic-messages" ? opts.baseUrl : `${opts.baseUrl}/v1`;
@@ -97,23 +123,49 @@ export const piHarness: HarnessAdapter = {
       models: opts.models.map(toPiModel),
     });
     writeJson(file, data);
+
+    // 默认模型 / thinking 写入 settings.json
+    const configured = opts.modelOverrides?.default;
+    const { id: defaultModel, missing: defaultMissing } = resolveDefaultModel(opts.models, configured);
+    if (defaultMissing) {
+      console.warn(
+        `[pi] configured default model "${configured}" not found in current model list; falling back to ${defaultModel}`,
+      );
+    }
+    if (!defaultModel) return;
+    const modelInfo = opts.models.find((m) => m.id === defaultModel);
+    const currentThinking =
+      typeof settings.defaultThinkingLevel === "string" ? settings.defaultThinkingLevel : undefined;
+    const thinking = resolveDefaultThinking("pi", modelInfo, opts.defaultThinking ?? currentThinking);
+    setAtPath(settings, ["defaultProvider"], PROVIDER_KEY);
+    setAtPath(settings, ["defaultModel"], defaultModel);
+    if (thinking) setAtPath(settings, ["defaultThinkingLevel"], thinking);
+    else deleteAtPath(settings, ["defaultThinkingLevel"]);
+    writeJson(settingsPath, settings);
   },
 
   restore(): void {
-    const file = modelsFile();
     const backups = getBackups("pi");
     if (backups.length === 0) return;
-    let data: any = {};
-    try {
-      data = readJson(file);
-    } catch {
-      data = {};
-    }
+    const byFile = new Map<string, BackupEntry[]>();
     for (const b of backups) {
-      if (b.existed) setAtPath(data, b.path, b.original);
-      else deleteAtPath(data, b.path);
+      const arr = byFile.get(b.file) ?? [];
+      arr.push(b);
+      byFile.set(b.file, arr);
     }
-    writeJson(file, data);
+    for (const [file, entries] of byFile) {
+      let data: any = {};
+      try {
+        data = readJson(file);
+      } catch {
+        data = {};
+      }
+      for (const b of entries) {
+        if (b.existed) setAtPath(data, b.path, b.original);
+        else deleteAtPath(data, b.path);
+      }
+      writeJson(file, data);
+    }
     clearBackups("pi");
   },
 };

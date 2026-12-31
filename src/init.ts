@@ -20,6 +20,7 @@ import {
   type ProxyConfig,
 } from "./config.ts";
 import { listHarnesses } from "./harnesses/index.ts";
+import { promptDefaultModel } from "./harnesses/defaults.ts";
 import { collectAllModels } from "./core/models.ts";
 import { ensureProviderAuth } from "./core/auth.ts";
 import type { Registry } from "./core/registry.ts";
@@ -165,12 +166,30 @@ export async function runInit(registry: Registry, opts: InitOptions = {}): Promi
         });
       }
 
-      h.apply({ baseUrl, protocol, models: harnessModels, profile, modelOverrides: cfg.harnesses[h.id]?.models });
+      const existingHc = cfg.harnesses[h.id];
+      const selection = await promptDefaultModel((q) => rl.question(q), h, harnessModels, {
+        model: existingHc?.models?.default,
+        thinking: existingHc?.defaultThinking,
+      });
+      const modelsMap = {
+        ...(existingHc?.models ?? {}),
+        ...(selection ? { default: selection.model } : {}),
+      };
+      const defaultThinking = selection?.thinking ?? existingHc?.defaultThinking;
+      h.apply({
+        baseUrl,
+        protocol,
+        models: harnessModels,
+        profile,
+        modelOverrides: modelsMap,
+        defaultThinking,
+      });
       cfg.harnesses[h.id] = {
         enabled: true,
         protocol,
         ...(profile ? { profile } : {}),
-        ...(cfg.harnesses[h.id]?.models ? { models: cfg.harnesses[h.id].models } : {}),
+        ...(Object.keys(modelsMap).length > 0 ? { models: modelsMap } : {}),
+        ...(defaultThinking ? { defaultThinking } : {}),
       };
       console.log(
         t("init.proxied", {

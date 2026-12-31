@@ -28,9 +28,12 @@ export interface HarnessConfig {
   /**
    * 模型映射（可选，用户自定义）。
    * claude-code: { default, opus, sonnet, haiku } → 写入 ANTHROPIC_MODEL / ANTHROPIC_DEFAULT_*_MODEL
+   * pi / dsh: { default } → 默认模型
    * 未配置的槽位按模型列表顺序自动分配。
    */
   models?: Record<string, string>;
+  /** 默认 thinking 级别（pi / dsh） */
+  defaultThinking?: string;
 }
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -157,6 +160,7 @@ export function loadConfig(): ProxyConfig {
         enabled: Boolean(v.enabled),
         ...(typeof v.protocol === "string" ? { protocol: v.protocol } : {}),
         ...(typeof v.profile === "string" ? { profile: v.profile } : {}),
+        ...(typeof v.defaultThinking === "string" ? { defaultThinking: v.defaultThinking } : {}),
         ...(v.models && typeof v.models === "object"
           ? {
               models: Object.fromEntries(

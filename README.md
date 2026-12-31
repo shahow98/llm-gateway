@@ -187,6 +187,9 @@ llm-gateway harness enable dsh --profile desktop
 llm-gateway harness disable               # 交互式选择要关闭的 harness
 llm-gateway harness disable pi            # 关闭代理并还原原配置
 llm-gateway harness sync                  # 重新拉模型并刷新所有已开启的 harness
+llm-gateway harness default               # 交互式切换默认模型 / thinking
+llm-gateway harness default pi            # 为 pi 选择默认模型 / thinking
+llm-gateway harness default dsh --model srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan --thinking high
 ```
 
 ### 协议说明
@@ -200,6 +203,22 @@ llm-gateway harness sync                  # 重新拉模型并刷新所有已开
 - gateway 侧按 URL path 自动匹配协议，无需配置
 - harness 侧需选定协议（决定它发到哪个 path）
 - 模型名带 `provider/` 前缀（如 `srdcloud/GLM-5.3-TokenPlan`），gateway 据此路由到对应 provider
+
+### 默认模型与 thinking
+
+`harness enable` / `init` 接入 harness 后会列出当前可用模型，让你选择该 harness 的默认模型和 thinking 级别：
+
+- **pi**：写入 `~/.pi/agent/settings.json` 的 `defaultProvider` / `defaultModel` / `defaultThinkingLevel`；模型能力中的 `effortMap` 会同步为 `models.json` 的 `thinkingLevelMap`
+- **dsh**：写入 `agent-default-model` 的 `provider` / `model` / `reasoningEffort`
+- **claude-code**：写入 `models.default`（即 `ANTHROPIC_MODEL`）
+
+随时切换默认模型：
+
+```bash
+llm-gateway harness default [id] [--model <model-id>] [--thinking <level>]
+```
+
+模型列表更新后（`harness sync` 或 `serve` 启动同步），如果之前选择的默认模型已下线，交互终端会重新提示从剩余模型中选择；非交互环境会回退到第一个模型并打印警告，之后可运行 `harness default` 重新选择。
 
 ### 还原机制
 

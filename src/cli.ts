@@ -39,6 +39,12 @@ import type { ModelInfo } from "./core/ir.ts";
 import { createApp } from "./server.ts";
 import { runInit } from "./init.ts";
 import { getHarness, isSupportedHarness, listHarnesses } from "./harnesses/index.ts";
+import {
+  promptDefaultModel,
+  resolveDefaultThinking,
+  supportedThinkingLevels,
+  type DefaultSelection,
+} from "./harnesses/defaults.ts";
 import { setLang, t } from "./i18n.ts";
 import {
   getStatus,
@@ -182,7 +188,11 @@ async function confirmInteractive(question: string): Promise<boolean> {
 }
 
 /** 刷新所有已开启 harness 的模型列表（provider 模型变动时调用） */
-async function syncHarnesses(cfg: ProxyConfig, registry: Registry): Promise<void> {
+async function syncHarnesses(
+  cfg: ProxyConfig,
+  registry: Registry,
+  opts: { promptUnsetDefault?: boolean } = {},
+): Promise<void> {
   const baseUrl = `http://${cfg.host}:${cfg.port}`;
   const models = await collectAllModels(registry, { includeAliases: false });
   if (models.length === 0) {
@@ -191,26 +201,95 @@ async function syncHarnesses(cfg: ProxyConfig, registry: Registry): Promise<void
   }
   console.log(t("models.fetched", { count: models.length }));
   let aliasesChanged = false;
-  for (const h of listHarnesses()) {
-    const hc = cfg.harnesses[h.id];
-    if (!hc?.enabled) continue;
-    if (!h.detect().installed) continue;
-    let harnessModels = models;
-    if (h.id === "claude-code") {
-      const before = JSON.stringify(cfg.aliases);
-      harnessModels = ensureClaudeAliases(cfg, models);
-      if (JSON.stringify(cfg.aliases) !== before) aliasesChanged = true;
+  let cfgChanged = false;
+  let prompter: { ask(q: string): Promise<string>; close(): void } | undefined;
+  const ask = async (q: string): Promise<string> => {
+    if (!prompter) {
+      const { createPrompter } = await import("./prompt.ts");
+      prompter = createPrompter();
     }
-    h.apply({
-      baseUrl,
-      protocol: hc.protocol ?? h.protocols[0],
-      models: harnessModels,
-      profile: hc.profile,
-      modelOverrides: hc.models,
-    });
-    console.log(t("harness.synced", { name: h.displayName, count: harnessModels.length }));
+    return prompter.ask(q);
+  };
+  try {
+    for (const h of listHarnesses()) {
+      const hc = cfg.harnesses[h.id];
+      if (!hc?.enabled) continue;
+      if (!h.detect().installed) continue;
+      let harnessModels = models;
+      if (h.id === "claude-code") {
+        const before = JSON.stringify(cfg.aliases);
+        harnessModels = ensureClaudeAliases(cfg, models);
+        if (JSON.stringify(cfg.aliases) !== before) aliasesChanged = true;
+      }
+
+      const ids = harnessModels.map((m) => m.id);
+      const configuredDefault = hc.models?.default;
+      const defaultMissing = Boolean(configuredDefault && !ids.includes(configuredDefault));
+      const defaultUnset = !configuredDefault;
+      const currentModel =
+        configuredDefault && ids.includes(configuredDefault) ? configuredDefault : ids[0];
+      const modelInfo = harnessModels.find((m) => m.id === currentModel);
+      const levels = supportedThinkingLevels(h.id, modelInfo);
+      const thinkingInvalid = Boolean(
+        hc.defaultThinking && levels.length > 0 && !levels.includes(hc.defaultThinking),
+      );
+      const thinkingObsolete = Boolean(hc.defaultThinking && levels.length === 0);
+      if (thinkingObsolete) {
+        delete hc.defaultThinking;
+        cfgChanged = true;
+      }
+
+      const needsPrompt =
+        defaultMissing ||
+        thinkingInvalid ||
+        (opts.promptUnsetDefault && defaultUnset);
+      if (needsPrompt && process.stdin.isTTY) {
+        if (defaultMissing) {
+          console.log(t("harness.defaultMissing", { name: h.displayName, model: configuredDefault ?? "" }));
+        } else if (thinkingInvalid) {
+          console.log(
+            t("harness.defaultThinkingInvalid", {
+              name: h.displayName,
+              thinking: hc.defaultThinking ?? "",
+              model: currentModel ?? "",
+            }),
+          );
+        }
+        const selection = await promptDefaultModel(ask, h, harnessModels, {
+          model: currentModel,
+          thinking: hc.defaultThinking,
+        });
+        if (selection) {
+          hc.models = { ...(hc.models ?? {}), default: selection.model };
+          if (selection.thinking) hc.defaultThinking = selection.thinking;
+          else delete hc.defaultThinking;
+          cfgChanged = true;
+        }
+      } else if (defaultMissing) {
+        console.warn(
+          t("harness.defaultMissingNonInteractive", {
+            name: h.displayName,
+            id: h.id,
+            model: configuredDefault ?? "",
+            fallback: ids[0] ?? "",
+          }),
+        );
+      }
+
+      h.apply({
+        baseUrl,
+        protocol: hc.protocol ?? h.protocols[0],
+        models: harnessModels,
+        profile: hc.profile,
+        modelOverrides: hc.models,
+        defaultThinking: hc.defaultThinking,
+      });
+      console.log(t("harness.synced", { name: h.displayName, count: harnessModels.length }));
+    }
+  } finally {
+    prompter?.close();
   }
-  if (aliasesChanged) {
+  if (aliasesChanged || cfgChanged) {
     saveConfig(cfg);
     registry.setAliases(cfg.aliases);
   }
@@ -339,6 +418,126 @@ async function pickHarnessModels(cfg: ProxyConfig, registry: Registry, idArg?: s
   }
 }
 
+/** 交互式选择 harness 的默认模型 / thinking（llm-gateway harness default [id]） */
+async function pickHarnessDefault(
+  cfg: ProxyConfig,
+  registry: Registry,
+  idArg?: string,
+  flags: Record<string, string | boolean> = {},
+): Promise<void> {
+  const { createPrompter } = await import("./prompt.ts");
+  const rl = createPrompter();
+  try {
+    // 1. 确定 harness
+    let id = idArg;
+    if (!id) {
+      const enabled = listHarnesses().filter((h) => cfg.harnesses[h.id]?.enabled);
+      if (enabled.length === 0) {
+        console.log(t("harness.defaultNoHarness"));
+        return;
+      }
+      if (enabled.length === 1) {
+        id = enabled[0].id;
+      } else {
+        for (let i = 0; i < enabled.length; i++) console.log(`  ${i + 1}. ${enabled[i].displayName}`);
+        const ans = (await rl.ask(`${t("harness.modelsPickHarness")} [1]: `)).trim() || "1";
+        const idx = Number(ans) - 1;
+        id = enabled[idx]?.id ?? enabled[0].id;
+      }
+    }
+    const h = getHarness(id);
+    if (!h) {
+      console.error(t("harness.unsupported", { id, supported: listHarnesses().map((x) => x.id).join(", ") }));
+      process.exit(1);
+    }
+    const hc = cfg.harnesses[id];
+    if (!hc?.enabled) {
+      console.log(t("harness.defaultNotEnabled", { name: h.displayName, id }));
+      return;
+    }
+    if (!h.detect().installed) {
+      console.error(t("harness.notInstalled", { name: h.displayName, path: h.detect().configPath ?? "" }));
+      process.exit(1);
+    }
+
+    // 2. 拉模型列表（claude-code 需要 claude-* 别名）
+    let models = await collectAllModels(registry, { includeAliases: false });
+    if (id === "claude-code") {
+      models = ensureClaudeAliases(cfg, models);
+      registry.setAliases(cfg.aliases);
+    }
+    if (models.length === 0) {
+      console.log(t("models.none"));
+      return;
+    }
+
+    const currentModel = hc.models?.default;
+    const currentThinking = hc.defaultThinking;
+    const flagModel = typeof flags.model === "string" ? flags.model : undefined;
+    const flagThinking = typeof flags.thinking === "string" ? flags.thinking : undefined;
+
+    let selection: DefaultSelection | undefined;
+    if (flagModel || flagThinking) {
+      const ids = models.map((m) => m.id);
+      const model =
+        flagModel ?? (currentModel && ids.includes(currentModel) ? currentModel : ids[0]);
+      if (!ids.includes(model)) {
+        console.error(t("harness.defaultModelNotFound", { model }));
+        process.exit(1);
+      }
+      const modelInfo = models.find((m) => m.id === model);
+      const levels = supportedThinkingLevels(h.id, modelInfo);
+      if (flagThinking && levels.length === 0) {
+        console.error(t("harness.defaultNoThinking", { model }));
+        process.exit(1);
+      }
+      if (flagThinking && !levels.includes(flagThinking)) {
+        console.error(
+          t("harness.defaultThinkingUnsupported", {
+            thinking: flagThinking,
+            model,
+            available: levels.join(", "),
+          }),
+        );
+        process.exit(1);
+      }
+      const thinking = flagThinking ?? resolveDefaultThinking(h.id, modelInfo, currentThinking);
+      selection = { model, thinking };
+    } else {
+      selection = await promptDefaultModel((q) => rl.ask(q), h, models, {
+        model: currentModel,
+        thinking: currentThinking,
+      });
+    }
+    if (!selection) return;
+
+    const modelsMap = { ...(hc.models ?? {}), default: selection.model };
+    const nextHc = { ...hc, models: modelsMap };
+    if (selection.thinking) nextHc.defaultThinking = selection.thinking;
+    else delete nextHc.defaultThinking;
+    cfg.harnesses[id] = nextHc;
+    saveConfig(cfg);
+
+    h.apply({
+      baseUrl: `http://${cfg.host}:${cfg.port}`,
+      protocol: hc.protocol ?? h.protocols[0],
+      models,
+      profile: hc.profile,
+      modelOverrides: modelsMap,
+      defaultThinking: selection.thinking,
+    });
+    console.log(
+      t("harness.defaultSaved", {
+        name: h.displayName,
+        model: selection.model,
+        thinking: selection.thinking ? ` (${selection.thinking})` : "",
+      }),
+    );
+  } finally {
+    rl.close();
+  }
+}
+
 async function main() {
   const { cmd, flags, rest } = parseArgs(process.argv.slice(2));
   if (cmd === "version" || cmd === "--version" || cmd === "-v") {
@@ -368,7 +567,7 @@ async function main() {
             ? t("harness.status.proxied")
             : t("harness.status.notProxied");
         const extra = hc?.enabled
-          ? `  protocol=${hc.protocol ?? h.protocols[0]}${hc.profile ? ` profile=${hc.profile}` : ""}`
+          ? `  protocol=${hc.protocol ?? h.protocols[0]}${hc.profile ? ` profile=${hc.profile}` : ""}${hc.models?.default ? ` default=${hc.models.default}` : ""}${hc.defaultThinking ? ` thinking=${hc.defaultThinking}` : ""}`
           : "";
         console.log(`${h.id.padEnd(12)} ${h.displayName.padEnd(24)} [${status}]${extra}`);
         if (det.configPath) console.log(`${"".padEnd(12)} ${t("harness.config", { path: det.configPath })}`);
@@ -439,18 +638,39 @@ async function main() {
         models = ensureClaudeAliases(cfg, models);
         registry.setAliases(cfg.aliases);
       }
+      const existingHc = cfg.harnesses[id];
+      let selection: DefaultSelection | undefined;
+      if (process.stdin.isTTY && models.length > 0) {
+        const { createPrompter } = await import("./prompt.ts");
+        const rl = createPrompter();
+        try {
+          selection = await promptDefaultModel((q) => rl.ask(q), h, models, {
+            model: existingHc?.models?.default,
+            thinking: existingHc?.defaultThinking,
+          });
+        } finally {
+          rl.close();
+        }
+      }
+      const modelsMap = {
+        ...(existingHc?.models ?? {}),
+        ...(selection ? { default: selection.model } : {}),
+      };
+      const defaultThinking = selection?.thinking ?? existingHc?.defaultThinking;
       h.apply({
         baseUrl: `http://${cfg.host}:${cfg.port}`,
         protocol,
         models,
         profile,
-        modelOverrides: cfg.harnesses[id]?.models,
+        modelOverrides: modelsMap,
+        defaultThinking,
       });
       cfg.harnesses[id] = {
         enabled: true,
         protocol,
         ...(profile ? { profile } : {}),
-        ...(cfg.harnesses[id]?.models ? { models: cfg.harnesses[id].models } : {}),
+        ...(Object.keys(modelsMap).length > 0 ? { models: modelsMap } : {}),
+        ...(defaultThinking ? { defaultThinking } : {}),
       };
       saveConfig(cfg);
       console.log(
@@ -501,7 +721,12 @@ async function main() {
     }
 
     if (sub === "sync") {
-      await syncHarnesses(cfg, registry);
+      await syncHarnesses(cfg, registry, { promptUnsetDefault: true });
+      return;
+    }
+
+    if (sub === "default") {
+      await pickHarnessDefault(cfg, registry, rest[1], flags);
       return;
     }
 
@@ -551,6 +776,15 @@ async function main() {
         }
         const hc = (cfg.harnesses[hid] ??= { enabled: false });
         hc.models = { ...(hc.models ?? {}), [slot]: value };
+      } else if (key.startsWith("harnesses.") && key.endsWith(".defaultThinking")) {
+        // harnesses.<id>.defaultThinking = <level>
+        const [, hid] = key.split(".");
+        if (!hid) {
+          console.error(t("config.unknownKey", { key }));
+          process.exit(1);
+        }
+        const hc = (cfg.harnesses[hid] ??= { enabled: false });
+        hc.defaultThinking = value;
       } else {
         console.error(t("config.unknownKey", { key }));
         process.exit(1);

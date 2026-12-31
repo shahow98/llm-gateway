@@ -47,7 +47,7 @@ const MESSAGES: Record<Lang, Record<string, string>> = {
     "harness.synced": "✓ Refreshed {name} ({count} models)",
     "harness.usageEnable": "Usage: llm-gateway harness enable [pi|dsh|claude-code] [--protocol P] [--profile X]",
     "harness.usageDisable": "Usage: llm-gateway harness disable [pi|dsh|claude-code]",
-    "harness.usage": "Usage: llm-gateway harness <list|enable|disable|sync|models>",
+    "harness.usage": "Usage: llm-gateway harness <list|enable|disable|sync|default|models>",
     "harness.pickHarness": "Select harness to enable",
     "harness.pickProtocol": "Select protocol for {name}",
     "harness.pickProfile": "Select profile for {name}",
@@ -63,6 +63,19 @@ const MESSAGES: Record<Lang, Record<string, string>> = {
     "harness.modelsPickHarness": "Select harness",
     "harness.modelsNotSupported": "{name} has no configurable model slots",
     "harness.modelsAuto": "(auto)",
+    "harness.defaultTitle": "Default model for {name}:",
+    "harness.defaultPickModel": "Select default model (number or id, Enter to keep)",
+    "harness.defaultThinkingTitle": "Thinking level for {model}:",
+    "harness.defaultPickThinking": "Select thinking level (number or level, Enter to keep)",
+    "harness.defaultSaved": "✓ Default model for {name}: {model}{thinking}",
+    "harness.defaultNoHarness": "No harness enabled. Enable one first: llm-gateway harness enable <id>",
+    "harness.defaultNotEnabled": "{name} is not enabled. Enable it first: llm-gateway harness enable {id}",
+    "harness.defaultModelNotFound": "Model \"{model}\" not found in current model list",
+    "harness.defaultThinkingUnsupported": "Model \"{model}\" does not support thinking level \"{thinking}\". Available: {available}",
+    "harness.defaultNoThinking": "Model \"{model}\" does not support thinking levels",
+    "harness.defaultMissing": "Default model \"{model}\" for {name} is no longer available. Please choose a new default.",
+    "harness.defaultThinkingInvalid": "Thinking level \"{thinking}\" is not supported by {model} for {name}. Please choose again.",
+    "harness.defaultMissingNonInteractive": "⚠ Default model \"{model}\" for {name} is no longer available; falling back to {fallback}. Run `llm-gateway harness default {id}` to choose a new default.",
 
     "config.updated": "Updated {key} = {value}",
     "config.unknownKey": "Unknown config key: {key}",
@@ -132,6 +145,8 @@ Usage:
   llm-gateway harness enable <id> [--protocol P] [--profile X]
   llm-gateway harness disable <id>                     Disable proxy and restore config
   llm-gateway harness sync                             Refresh models for enabled harnesses
+  llm-gateway harness default [id] [--model M] [--thinking L]
+                                                       Pick default model / thinking level
   llm-gateway harness models [id]                      Pick model slots interactively
   llm-gateway config [get|set k v]                     View/modify config
   llm-gateway plugins [list|enable [id]|disable [id]]  List/enable/disable plugins (interactive if no id)
@@ -183,7 +198,7 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
     "harness.synced": "✓ 已刷新 {name}（{count} 个模型）",
     "harness.usageEnable": "用法: llm-gateway harness enable [pi|dsh|claude-code] [--protocol P] [--profile X]",
     "harness.usageDisable": "用法: llm-gateway harness disable [pi|dsh|claude-code]",
-    "harness.usage": "用法: llm-gateway harness <list|enable|disable|sync|models>",
+    "harness.usage": "用法: llm-gateway harness <list|enable|disable|sync|default|models>",
     "harness.pickHarness": "选择要启用的 harness",
     "harness.pickProtocol": "为 {name} 选择协议",
     "harness.pickProfile": "为 {name} 选择 profile",
@@ -199,6 +214,19 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
     "harness.modelsPickHarness": "选择 harness",
     "harness.modelsNotSupported": "{name} 没有可配置的模型槽位",
     "harness.modelsAuto": "（自动）",
+    "harness.defaultTitle": "{name} 默认模型：",
+    "harness.defaultPickModel": "选择默认模型（编号或模型 id，回车保留当前）",
+    "harness.defaultThinkingTitle": "{model} 的 thinking 级别：",
+    "harness.defaultPickThinking": "选择 thinking 级别（编号或级别，回车保留当前）",
+    "harness.defaultSaved": "✓ 已设置 {name} 默认模型：{model}{thinking}",
+    "harness.defaultNoHarness": "没有已启用的 harness。先启用：llm-gateway harness enable <id>",
+    "harness.defaultNotEnabled": "{name} 未启用。先启用：llm-gateway harness enable {id}",
+    "harness.defaultModelNotFound": "当前模型列表中没有模型 \"{model}\"",
+    "harness.defaultThinkingUnsupported": "模型 \"{model}\" 不支持 thinking 级别 \"{thinking}\"。可选: {available}",
+    "harness.defaultNoThinking": "模型 \"{model}\" 不支持 thinking 级别",
+    "harness.defaultMissing": "{name} 的默认模型 \"{model}\" 已下线，请重新选择默认模型。",
+    "harness.defaultThinkingInvalid": "{name} 的模型 {model} 不支持 thinking 级别 \"{thinking}\"，请重新选择。",
+    "harness.defaultMissingNonInteractive": "⚠ {name} 的默认模型 \"{model}\" 已下线，暂时回退到 {fallback}。运行 `llm-gateway harness default {id}` 重新选择。",
 
     "config.updated": "已更新 {key} = {value}",
     "config.unknownKey": "未知配置项: {key}",
@@ -268,6 +296,8 @@ For other harnesses, open an issue: https://github.com/shahow98/llm-gateway/issu
   llm-gateway harness enable <id> [--protocol P] [--profile X]
   llm-gateway harness disable <id>                     关闭代理并还原配置
   llm-gateway harness sync                             刷新已开启 harness 的模型
+  llm-gateway harness default [id] [--model M] [--thinking L]
+                                                       选择默认模型 / thinking 级别
   llm-gateway harness models [id]                      交互式选择模型槽位
   llm-gateway config [get|set k v]                     查看/修改配置
   llm-gateway plugins [list|enable [id]|disable [id]]  列出/启用/禁用插件（无 id 时交互选择）

@@ -28,6 +28,8 @@ export interface HarnessApplyOptions {
   profile?: string;
   /** 用户自定义模型映射（槽位 → 模型 id）；未配置的槽位自动分配 */
   modelOverrides?: Record<string, string>;
+  /** 默认 thinking 级别（pi / dsh） */
+  defaultThinking?: string;
 }
 
 export interface HarnessAdapter {

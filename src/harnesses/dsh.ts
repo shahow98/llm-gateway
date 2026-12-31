@@ -16,6 +16,7 @@ import YAML from "yaml";
 import type { ModelInfo } from "../core/ir.ts";
 import type { BackupEntry, HarnessAdapter, HarnessApplyOptions, HarnessDetectResult } from "./types.ts";
 import { clearBackups, deleteAtPath, getAtPath, getBackups, setAtPath, setBackups } from "./state.ts";
+import { dshSupportedEfforts, resolveDefaultModel, resolveDefaultThinking } from "./defaults.ts";
 
 const PROVIDER_KEY = "llm-gateway";
 const DEFAULT_PROFILE = "desktop";
@@ -65,14 +66,7 @@ function findEntryIndex(doc: YAML.Document, id: string): number {
  * 这样 dsh 校验时能接受网关实际支持的别名级别；否则回退到 efforts 列表。
  */
 function supportedEfforts(thinking: ModelInfo["capabilities"]["thinking"] | undefined): string[] {
-  const map = thinking?.effortMap;
-  if (map && typeof map === "object") {
-    const levels = Object.entries(map)
-      .filter(([level, wire]) => level !== "off" && typeof wire === "string" && wire.length > 0)
-      .map(([level]) => level);
-    if (levels.length > 0) return levels;
-  }
-  return thinking?.efforts ?? [];
+  return dshSupportedEfforts(thinking);
 }
 
 function effectiveMaxTokens(m: ModelInfo): number {
@@ -144,39 +138,34 @@ export const dshHarness: HarnessAdapter = {
     const api = PROTOCOL_MAP[opts.protocol] ?? "openai-completions";
     const baseURL = api === "anthropic-messages" ? opts.baseUrl : `${opts.baseUrl}/v1`;
 
-    // 备份原值（仅首次）
+    // 备份原值（按字段补齐，避免覆盖真正的原始配置）
     const existing = getBackups("dsh");
-    if (existing.length === 0) {
-      const entries: BackupEntry[] = [];
-      const llmIdx = findEntryIndex(doc, "llm-pi-ai");
-      const llmProviders = llmIdx >= 0 ? doc.getIn([llmIdx, "config", "providers"]) : undefined;
-      const { value: provVal, existed: provExisted } = getAtPath(
-        { providers: llmProviders },
-        ["providers", PROVIDER_KEY],
-      );
-      entries.push({
-        file,
-        path: ["llm-pi-ai", "config", "providers", PROVIDER_KEY],
-        original: provVal,
-        existed: provExisted,
-      });
-      const defIdx = findEntryIndex(doc, "agent-default-model");
-      const defProvider = defIdx >= 0 ? doc.getIn([defIdx, "config", "provider"]) : undefined;
-      const defModel = defIdx >= 0 ? doc.getIn([defIdx, "config", "model"]) : undefined;
-      entries.push({
-        file,
-        path: ["agent-default-model", "config", "provider"],
-        original: defProvider,
-        existed: defProvider !== undefined,
-      });
-      entries.push({
-        file,
-        path: ["agent-default-model", "config", "model"],
-        original: defModel,
-        existed: defModel !== undefined,
-      });
-      setBackups("dsh", entries);
-    }
+    const backedUp = new Set(existing.map((b) => `${b.file}|${b.path.join(".")}`));
+    const missing: BackupEntry[] = [];
+    const addBackup = (f: string, p: (string | number)[], value: unknown, existed: boolean) => {
+      if (backedUp.has(`${f}|${p.join(".")}`)) return;
+      missing.push({ file: f, path: p, original: value, existed });
+    };
+    const backupLlmIdx = findEntryIndex(doc, "llm-pi-ai");
+    const llmProviders = backupLlmIdx >= 0 ? doc.getIn([backupLlmIdx, "config", "providers"]) : undefined;
+    const { value: provVal, existed: provExisted } = getAtPath(
+      { providers: llmProviders },
+      ["providers", PROVIDER_KEY],
+    );
+    addBackup(file, ["llm-pi-ai", "config", "providers", PROVIDER_KEY], provVal, provExisted);
+    const backupDefIdx = findEntryIndex(doc, "agent-default-model");
+    const defProvider = backupDefIdx >= 0 ? doc.getIn([backupDefIdx, "config", "provider"]) : undefined;
+    const defModel = backupDefIdx >= 0 ? doc.getIn([backupDefIdx, "config", "model"]) : undefined;
+    const defEffort = backupDefIdx >= 0 ? doc.getIn([backupDefIdx, "config", "reasoningEffort"]) : undefined;
+    addBackup(file, ["agent-default-model", "config", "provider"], defProvider, defProvider !== undefined);
+    addBackup(file, ["agent-default-model", "config", "model"], defModel, defModel !== undefined);
+    addBackup(
+      file,
+      ["agent-default-model", "config", "reasoningEffort"],
+      defEffort,
+      defEffort !== undefined,
+    );
+    if (missing.length > 0) setBackups("dsh", [...existing, ...missing]);
 
     // 写入 llm-pi-ai 的 providers
     let llmIdx = findEntryIndex(doc, "llm-pi-ai");
@@ -197,7 +186,7 @@ export const dshHarness: HarnessAdapter = {
     };
     doc.setIn([llmIdx, "config", "providers", PROVIDER_KEY], doc.createNode(profileNode));
 
-    // 写入默认模型
+    // 写入默认模型 / thinking
     let defIdx = findEntryIndex(doc, "agent-default-model");
     if (defIdx < 0) {
       (doc.contents as YAML.YAMLSeq).add(
@@ -205,9 +194,26 @@ export const dshHarness: HarnessAdapter = {
       );
       defIdx = findEntryIndex(doc, "agent-default-model");
     }
-    const firstModel = opts.models[0]?.id ?? "";
+    const configured = opts.modelOverrides?.default;
+    const { id: defaultModel, missing: defaultMissing } = resolveDefaultModel(opts.models, configured);
+    if (defaultMissing) {
+      console.warn(
+        `[dsh] configured default model "${configured}" not found in current model list; falling back to ${defaultModel}`,
+      );
+    }
+    const modelInfo = opts.models.find((m) => m.id === defaultModel);
+    const currentEffort = doc.getIn([defIdx, "config", "reasoningEffort"]);
+    const requestedThinking =
+      opts.defaultThinking ?? (typeof currentEffort === "string" ? currentEffort : undefined);
+    const thinking = resolveDefaultThinking("dsh", modelInfo, requestedThinking);
     doc.setIn([defIdx, "config", "provider"], PROVIDER_KEY);
-    doc.setIn([defIdx, "config", "model"], firstModel);
+    doc.setIn([defIdx, "config", "model"], defaultModel);
+    if (thinking) {
+      doc.setIn([defIdx, "config", "reasoningEffort"], thinking);
+    } else {
+      const cfgNode = doc.getIn([defIdx, "config"]) as any;
+      if (cfgNode && typeof cfgNode.delete === "function") cfgNode.delete("reasoningEffort");
+    }
 
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, doc.toString(), "utf8");
