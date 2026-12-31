@@ -303,3 +303,65 @@ describe("server", () => {
     }
   });
 });
+
+describe("harness path prefix", () => {
+  it("routes /{harness}/v1/... to the same adapters", async () => {
+    const app = makeApp();
+    const cases: Array<[string, string, unknown]> = [
+      ["pi", "/v1/chat/completions", { model: "echo/echo-1", messages: [{ role: "user", content: "hi" }] }],
+      ["dsh", "/v1/responses", { model: "echo-1", input: "hi" }],
+      ["claude-code", "/v1/messages", { model: "echo-1", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }],
+    ];
+    for (const [prefix, route, body] of cases) {
+      const res = await app.request(`/${prefix}${route}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it("serves /{harness}/v1/models", async () => {
+    const app = makeApp();
+    const res = await app.request("/pi/v1/models");
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.data[0].id).toBe("echo/echo-1");
+  });
+
+  it("rejects unknown harness prefix", async () => {
+    const app = makeApp();
+    const res = await app.request("/unknown/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "echo/echo-1", messages: [] }),
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("logs harness and records it in error dumps", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gw-server-harness-"));
+    try {
+      configureLogger({ dir: tmp, fileEnabled: true, consoleEnabled: false, level: "info" });
+      const app = makeApp();
+      const res = await app.request("/pi/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "nope", messages: [{ role: "user", content: "hi" }] }),
+      });
+      expect(res.status).toBe(500);
+      const log = fs.readFileSync(getDailyLogFile(), "utf8");
+      expect(log).toContain("POST /pi/v1/chat/completions harness=pi model=nope");
+      const errorsDir = path.join(tmp, "errors");
+      const files = fs.readdirSync(errorsDir);
+      expect(files.length).toBe(1);
+      const dump = JSON.parse(fs.readFileSync(path.join(errorsDir, files[0]), "utf8"));
+      expect(dump.path).toBe("/pi/v1/chat/completions");
+      expect(dump.harness).toBe("pi");
+    } finally {
+      resetLogger();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

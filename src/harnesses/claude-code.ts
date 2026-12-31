@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import type { BackupEntry, HarnessAdapter, HarnessApplyOptions, HarnessDetectResult } from "./types.ts";
 import { clearBackups, deleteAtPath, getAtPath, getBackups, setAtPath, setBackups } from "./state.ts";
+import { harnessBaseUrl } from "./url.ts";
 
 const ENV_KEYS = [
   "ANTHROPIC_BASE_URL",
@@ -107,7 +108,8 @@ export const claudeCodeHarness: HarnessAdapter = {
     const sonnetModel = resolve("sonnet", 1);
     const haikuModel = resolve("haiku", 2);
 
-    setAtPath(data, ["env", "ANTHROPIC_BASE_URL"], opts.baseUrl);
+    // 带 /claude-code 前缀，便于网关日志区分请求来源
+    setAtPath(data, ["env", "ANTHROPIC_BASE_URL"], harnessBaseUrl(opts.baseUrl, "claude-code"));
     setAtPath(data, ["env", "ANTHROPIC_AUTH_TOKEN"], "llm-gateway");
     // 开启网关模型发现（/model 选择器才能列出 gateway 的模型）
     setAtPath(data, ["env", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"], "1");

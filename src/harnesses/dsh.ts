@@ -17,6 +17,7 @@ import type { ModelInfo } from "../core/ir.ts";
 import type { BackupEntry, HarnessAdapter, HarnessApplyOptions, HarnessDetectResult } from "./types.ts";
 import { clearBackups, deleteAtPath, getAtPath, getBackups, setAtPath, setBackups } from "./state.ts";
 import { dshSupportedEfforts, resolveDefaultModel, resolveDefaultThinking } from "./defaults.ts";
+import { harnessBaseUrl } from "./url.ts";
 
 const PROVIDER_KEY = "llm-gateway";
 const DEFAULT_PROFILE = "desktop";
@@ -136,7 +137,9 @@ export const dshHarness: HarnessAdapter = {
     const file = patchFile(profile);
     const { doc } = readPatch(file);
     const api = PROTOCOL_MAP[opts.protocol] ?? "openai-completions";
-    const baseURL = api === "anthropic-messages" ? opts.baseUrl : `${opts.baseUrl}/v1`;
+    // 带 /dsh 前缀，便于网关日志区分请求来源
+    const root = harnessBaseUrl(opts.baseUrl, "dsh");
+    const baseURL = api === "anthropic-messages" ? root : `${root}/v1`;
 
     // 备份原值（按字段补齐，避免覆盖真正的原始配置）
     const existing = getBackups("dsh");

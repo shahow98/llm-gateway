@@ -14,6 +14,7 @@ import type { ModelInfo } from "../core/ir.ts";
 import type { BackupEntry, HarnessAdapter, HarnessApplyOptions, HarnessDetectResult } from "./types.ts";
 import { clearBackups, deleteAtPath, getAtPath, getBackups, setAtPath, setBackups } from "./state.ts";
 import { resolveDefaultModel, resolveDefaultThinking } from "./defaults.ts";
+import { harnessBaseUrl } from "./url.ts";
 
 const PROVIDER_KEY = "llm-gateway";
 
@@ -114,7 +115,9 @@ export const piHarness: HarnessAdapter = {
     if (missing.length > 0) setBackups("pi", [...existing, ...missing]);
 
     // baseUrl 按协议区分：OpenAI 系 SDK 需要 /v1 后缀，Anthropic SDK 自己拼 /v1/messages
-    const baseUrl = api === "anthropic-messages" ? opts.baseUrl : `${opts.baseUrl}/v1`;
+    // 带 /pi 前缀，便于网关日志区分请求来源
+    const root = harnessBaseUrl(opts.baseUrl, "pi");
+    const baseUrl = api === "anthropic-messages" ? root : `${root}/v1`;
 
     setAtPath(data, ["providers", PROVIDER_KEY], {
       baseUrl,

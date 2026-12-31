@@ -121,7 +121,7 @@ describe("pi harness", () => {
     expect(piHarness.isProxied()).toBe(true);
 
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    expect(data.providers["llm-gateway"].baseUrl).toBe("http://127.0.0.1:3456/v1");
+    expect(data.providers["llm-gateway"].baseUrl).toBe("http://127.0.0.1:3456/pi/v1");
     expect(data.providers["llm-gateway"].api).toBe("openai-completions");
     expect(data.providers["llm-gateway"].models).toHaveLength(2);
     expect(data.providers["llm-gateway"].models[1].input).toEqual(["text", "image"]);
@@ -199,7 +199,7 @@ describe("pi harness", () => {
     fs.mkdirSync(dir, { recursive: true });
     piHarness.apply({ baseUrl: "http://127.0.0.1:3456", protocol: "anthropic-messages", models });
     const data = JSON.parse(fs.readFileSync(path.join(dir, "models.json"), "utf8"));
-    expect(data.providers["llm-gateway"].baseUrl).toBe("http://127.0.0.1:3456");
+    expect(data.providers["llm-gateway"].baseUrl).toBe("http://127.0.0.1:3456/pi");
     expect(data.providers["llm-gateway"].api).toBe("anthropic-messages");
     piHarness.restore();
   });
@@ -223,7 +223,7 @@ describe("claude-code harness", () => {
     expect(claudeCodeHarness.isProxied()).toBe(true);
 
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    expect(data.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:3456");
+    expect(data.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:3456/claude-code");
     expect(data.env.ANTHROPIC_AUTH_TOKEN).toBe("llm-gateway");
     expect(data.env.ANTHROPIC_MODEL).toBe("srdcloud/GLM-5.3-TokenPlan");
     expect(data.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("srdcloud/DeepSeek-V4.1-Flash-1214-TokenPlan");
@@ -313,7 +313,7 @@ describe("dsh harness", () => {
 
     const doc = YAML.parse(fs.readFileSync(file, "utf8"));
     const llm = doc.find((e: any) => e.id === "llm-pi-ai");
-    expect(llm.config.providers["llm-gateway"].baseURL).toBe("http://127.0.0.1:3456/v1");
+    expect(llm.config.providers["llm-gateway"].baseURL).toBe("http://127.0.0.1:3456/dsh/v1");
     expect(llm.config.providers["llm-gateway"].api).toBe("openai-completions");
     expect(llm.config.providers["llm-gateway"].headers).toEqual({ Authorization: "Bearer llm-gateway" });
     expect(llm.config.providers["llm-gateway"].models).toHaveLength(2);

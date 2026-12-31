@@ -180,6 +180,8 @@ export function initLogging(cfg: ProxyConfig, opts: { file?: boolean } = {}): vo
 export interface ErrorDumpInput {
   method: string;
   path: string;
+  /** 请求来源 harness（路径带 /{harness} 前缀时记录） */
+  harness?: string;
   model?: string;
   provider?: string;
   modelId?: string;
@@ -237,6 +239,7 @@ export function writeErrorDump(input: ErrorDumpInput): string | null {
       timestamp: now.toISOString(),
       method: input.method,
       path: input.path,
+      ...(input.harness ? { harness: input.harness } : {}),
       model: input.model,
       provider: input.provider,
       modelId: input.modelId,

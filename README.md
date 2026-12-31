@@ -169,6 +169,8 @@ export default {
 | GET | `/v1/models` | 模型列表（OpenAI list 格式） |
 | GET | `/health` | 健康检查 |
 
+以上路径都支持可选的 harness 前缀：`/{harness}/v1/...`（如 `/pi/v1/chat/completions`、`/dsh/v1/messages`、`/claude-code/v1/models`）。前缀仅识别已支持的 harness id，日志会记录完整路径并附带 `harness=<id>` 标签，错误转储中也会包含 `harness` 字段；不带前缀的 `/v1/...` 仍然兼容。
+
 模型名支持 `provider/model` 前缀（如 `echo/echo-1`），否则遍历已启用 provider 查找。
 
 ## Harness 代理
@@ -202,6 +204,7 @@ llm-gateway harness default dsh --model srdcloud/DeepSeek-V4.1-Flash-1214-TokenP
 
 - gateway 侧按 URL path 自动匹配协议，无需配置
 - harness 侧需选定协议（决定它发到哪个 path）
+- 每个 harness 的 base URL 会带上自己的前缀（如 `http://127.0.0.1:3456/pi`、`http://127.0.0.1:3456/dsh`、`http://127.0.0.1:3456/claude-code`），便于在日志中区分请求来源
 - 模型名带 `provider/` 前缀（如 `srdcloud/GLM-5.3-TokenPlan`），gateway 据此路由到对应 provider
 
 ### 默认模型与 thinking
